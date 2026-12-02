@@ -429,7 +429,9 @@ From the owner-approved mockup "karasu multiple plates mockup". Phase 1:
   bar) to a row of tabs 40 points tall with Previous and Next; folded or not is kept across
   restarts.
 - **The Plate menu:** New plate (named "Plate n" with the first number from the plates' count
-  up that no plate has, owner 2026-11-05), Duplicate plate, Rename plate… (F2, a modal dialog),
+  up that no plate has, owner 2026-11-05), Duplicate plate, Rename plate… (F2, a modal dialog
+  whose name field has the keyboard: Enter there renames, as its Rename button does, and does
+  nothing while the name is empty; owner 2026-12-02),
   Delete plate (confirmed when the plate has models, at once when it is empty, owner
   2026-11-05; undoable either way; the last plate stays), Previous plate (Ctrl+Page Up), Next
   plate (Ctrl+Page Down), Show plates bar, All plates….
