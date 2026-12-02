@@ -853,7 +853,8 @@ impl MainWindow {
         response
     }
 
-    /// The Rename plate dialog, while it is open: modal, Enter renames, Escape cancels.
+    /// The Rename plate dialog, while it is open: modal, Enter in its name field renames as the
+    /// Rename button does (with an empty name, nothing happens), Escape cancels.
     pub(super) fn rename_plate_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut name) = self.plates.renaming.take() else {
             return;
@@ -870,11 +871,16 @@ impl MainWindow {
                     let field =
                         ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY));
                     crate::widgets::name(&field, &tr!("plate-rename-label"));
-                    if !field.has_focus() && !ui.memory(|m| m.has_focus(field.id)) {
-                        field.request_focus();
-                    }
+                    // The field keeps the keyboard, so the dialog's own Enter never comes: the
+                    // field's Enter renames. On that frame Enter has taken the focus away, and
+                    // the field must not take it back before it is read; with an empty name the
+                    // dialog stays, and the field takes the focus again on the next frame.
                     if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        done = Some(true);
+                        if !name.trim().is_empty() {
+                            done = Some(true);
+                        }
+                    } else if !field.has_focus() {
+                        field.request_focus();
                     }
                 }
                 Part::Footer { enter } => {
@@ -1039,9 +1045,52 @@ pub(super) fn keep_render_state(window: &mut MainWindow, frame: &eframe::Frame) 
 #[cfg(test)]
 mod tests {
     use super::released;
-    use crate::sidebar::DraggedModel;
+    use crate::{sidebar::DraggedModel, window::MainWindow};
     use eframe::egui;
     use karasu_project::project::PlateId;
+
+    #[test]
+    fn enter_in_the_name_field_renames_the_plate_as_the_button_does() {
+        let mut window = MainWindow::new(Vec::new());
+        let ctx = egui::Context::default();
+        let key = |key: egui::Key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let frame = |window: &mut MainWindow, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..egui::RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| window.rename_plate_dialog(ui.ctx()));
+            output.textures_delta.clear();
+        };
+        let before = window.workspace.plate().name.clone();
+        // Opened with the name emptied, the field takes the keyboard. Enter with no name does
+        // nothing: the dialog stays, and the field takes the keyboard again.
+        window.plates.renaming = Some(String::new());
+        frame(&mut window, Vec::new());
+        frame(&mut window, Vec::new());
+        frame(&mut window, vec![key(egui::Key::Enter)]);
+        frame(&mut window, Vec::new());
+        assert_eq!(window.plates.renaming.as_deref(), Some(""));
+        assert_eq!(window.workspace.plate().name, before);
+        // A name typed, then Enter: renamed, and the dialog closes.
+        frame(&mut window, vec![egui::Event::Text("Minis".to_owned())]);
+        assert_eq!(window.plates.renaming.as_deref(), Some("Minis"));
+        frame(&mut window, vec![key(egui::Key::Enter)]);
+        assert_eq!(window.plates.renaming, None);
+        assert_eq!(window.workspace.plate().name, "Minis");
+        // Escape cancels: the name stays.
+        window.plates.renaming = Some("Other".to_owned());
+        frame(&mut window, Vec::new());
+        frame(&mut window, vec![key(egui::Key::Escape)]);
+        assert_eq!(window.plates.renaming, None);
+        assert_eq!(window.workspace.plate().name, "Minis");
+    }
 
     #[test]
     fn a_model_dropped_on_a_card_is_not_lost_to_the_plates_check() {
