@@ -8085,6 +8085,101 @@ from the command line, Linux release), against `main` at `d8003c2`:
 holder (H4, H5), the print check (D1), detection (D2 to D5) and supported models moved, turned
 or scaled (H15, S8, S9), the audit's later phases.
 
+## TD-172 — Support shafts on a grid
+
+**Status:** Proposed on 2026-12-11 at the owner's request (issue #70), with the owner's
+decisions of the same day below; the proposals that follow them were confirmed by the owner
+the same day. Not implemented: each phase waits for the owner's go.
+
+**Context:**
+- **What the owner asked** (2026-12-11): in the Automatic tool and when placing supports by hand,
+  the supports' vertical shafts stand on a grid the user sets. Grid mode (TD-138) already lays
+  the *tips* on a grid over a flat underside; this lays the *shafts* on a grid, wherever the tips
+  are, one support at a time or all of a plan.
+- **Observed** (the owner's screenshot of Lychee, 2026-12-11; version not recorded): vertical
+  columns on a regular square grid; each tip leans from the model to the top of its column;
+  diagonal braces in both directions between neighbouring columns, repeated up their height; a
+  raft of discs and bars at their feet. Nothing else of that program is used.
+- **What karasu already has:**
+  - a column on a node is a support the document already holds: its tip, a knee above the node
+    (`bends`) and a foot on the plate there (`BaseSpec::Platform`), so the format does not change;
+  - the route search already looks for a clear vertical column beside a tip (`route.rs`, ways
+    Aside and Bent): ring by ring, nearest first, the part from the tip's join to the knee at
+    most 44.5° from vertical, a capsule of the support's widest radius and the clearance kept
+    from the model, the knee at least 2 mm above the floor;
+  - branches (`BaseSpec::Support`) hang a support on another's shaft;
+  - the automatic braces join neighbours level by level by the relative neighbourhood graph,
+    which on a grid is the cells' sides (TD-168), and the Web raft joins neighbouring feet
+    (TD-144).
+
+**Measured** (phase 0, by scratch tools outside the repository) on `HillGiant_32mm.stl`, Photon
+P1, the Automatic tool's defaults from the command line, turned 80° about X and upright. The
+plan's trunk columns (its standard supports standing on the plate: 118 turned, 290 upright) were
+each given the nearest node of a square grid centred under the model that the route search's
+rules allow:
+
+| Pitch | Columns that reach a node | Columns with a node of their own | Median distance aside |
+| --- | --- | --- | --- |
+| 2 mm | 115 of 118 · 286 of 290 | 115 · 275 | 0.9–1.0 mm |
+| 2.5 mm | 115 of 118 · 283 of 290 | 113 · 261 | 1.1 mm |
+| 3 mm | 113 of 118 · 283 of 290 | 108 · 248 | 1.4–1.5 mm |
+| 4 mm | 113 of 118 · 268 of 290 | 102 · 216 | 1.9–2.0 mm |
+| 5 mm | 107 of 118 · 255 of 290 | 99 · 170 | 2.7–2.8 mm |
+
+- At 3 mm, 96 to 98 % of the columns reach a node, mostly within 1.5 mm. A few reach only one
+  far aside, up to 12–14 mm, the search's limit.
+- The columns whose nearest node is already taken become branches on that node's column
+  (decision 3 below).
+- Medium pads are 5 mm wide: under a 5 mm pitch, neighbouring pads overlap and print as one.
+- **Braces**, with the columns moved to the nodes and the Braces tool's automatic braces (lowest
+  6 mm, step 6 mm, at most 25 mm apart), Cross pattern:
+
+  | Case | Braces kept | Along a cell's side | Across a cell | Elsewhere |
+  | --- | --- | --- | --- | --- |
+  | Turned 80°, 3 × 3 mm | 612 (491 as planned today) | 232 | 89 | 291 |
+  | Turned 80°, 3 × 4 mm | 555 | 347 | 70 | 138 |
+  | Upright, 3 × 3 mm | 305 (213 as planned today) | 161 | 28 | 116 |
+  | Upright, 3 × 4 mm | 281 | 176 | 42 | 63 |
+
+  Braces join the cells' sides as they are, unchanged. Across a cell is where a node beside has
+  no column. Elsewhere are the columns left off the grid, branches, and levels above the knees.
+  The scratch tool neither regrew the branches nor ran the final check, which a plan does.
+
+**Decision** (owner, 2026-12-11):
+1. **The grid is the model's.** It lies on the plate, centred under the model's bounding box, its
+   rows along the model's own X axis as placed, seen from above (its Y axis when X stands
+   upright). It moves, and turns about the vertical, with the model and the supports on it.
+2. **Pitch along X and along Y**, each set by the user.
+3. **A node already taken:** the support joins that node's column as a branch, as Join a support
+   joins it, no steeper than 45° and clear of the model.
+4. **The Automatic tool, with the grid on, does not merge trunks:** the grid gives the columns.
+   Tips close together still share trunks, as with Branches on.
+5. **Braces are unchanged:** the user adds them in the Automatic tool (its Braces switch) or later
+   with the Braces tool; they already join the grid's neighbours (measured above).
+
+**Proposed, and confirmed by the owner** (2026-12-11):
+- **Where:** "Shafts on a grid" with "Pitch X" and "Pitch Y" in the Manual tool's placing values
+  and in the Automatic panel's Trees group (merging hidden while it is on), their defaults in
+  Settings › Supports; on the command line, `--auto-grid <x> <y>`.
+- **Default pitch 3 mm × 3 mm.**
+- **Seen:** the grid's nodes as small dots on the plate under the selected model while placing, or
+  while the switch is on in the Automatic tool, drawn by the viewport on the GPU.
+- **By hand:** a tip clicked takes the nearest node that its column reaches clear of the model,
+  as the route search's rules allow. A foot dragged snaps from node to node; a knee moves up and
+  down its column, as today. Supports already placed stay where they are.
+- **No node in reach** (2 to 4 % of the columns measured): the support takes today's ways (a
+  column beside it, a foot on the model, a mini support), and the plan counts the supports left
+  off the grid. Supports standing on the model and mini supports are not on the grid.
+- **Grid mode** (TD-138) is unchanged; laying its tips and the shafts on one grid is for later.
+
+**Plan:**
+- **Phase 1, the core and placing by hand:** the nodes as candidates of the route search, a free
+  node or a branch on a taken one, the switch and pitches, the dots, the foot's snapping.
+  About 800–1,200 lines with tests.
+- **Phase 2, the Automatic tool and the command line:** the plan's columns on nodes, branches on
+  taken ones, no merging, the count off the grid. About 500–800 lines.
+- Each phase is one pull request with native Windows validation, measured on HillGiant as above.
+
 ## TD-098 — The application layout: menu bar, workflow bar, sidebar and fixed panels
 
 **Status:** Accepted on 2026-10-23, owner decisions (M6.5 u2). The points marked open are
