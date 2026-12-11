@@ -16,7 +16,7 @@ use karasu_core::{
 };
 use karasu_project::pipeline::Preparation;
 pub(crate) use karasu_project::support_plan::route::{
-    axis_to_model, mini_routed, route_support, RouteSurface, Routed,
+    axis_to_model, mini_routed, route_on_grid, route_support, OnGrid, RouteSurface, Routed,
 };
 use std::{
     sync::{
@@ -51,6 +51,14 @@ impl Drop for RouteJob {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
     }
+}
+
+/// What a click adds: the support, in world coordinates; for a branch, where it joins its
+/// column's shaft; and whether it stands off the shaft grid that is on (TD-172).
+pub(super) struct Placed {
+    pub(super) routed: Routed,
+    pub(super) junction: Option<[f64; 3]>,
+    pub(super) off_grid: bool,
 }
 
 impl SupportsUi {
@@ -92,7 +100,7 @@ impl SupportsUi {
             }
         }
         let wanted = selected.filter(|_| {
-            (self.placing && (!self.straight_only || self.on_cavity))
+            (self.placing && (!self.straight_only || self.on_cavity || self.shaft_grid))
                 || self.route_wanted
                 || self.merging.is_some()
                 || self.joining.is_some()
@@ -221,6 +229,84 @@ impl SupportsUi {
                 anchors: vec![(tip, normal)],
             },
         })
+    }
+
+    /// What a click with the tip at `tip` (outward `normal`) on object `index` adds, in world
+    /// coordinates: [`Self::routed`], or with the shaft grid on (TD-172) a support standing on
+    /// it ([`route_on_grid`]): a column of its own on the nearest free node it reaches, or a
+    /// branch joining the column on the nearest taken one. With no node in reach, it takes
+    /// [`Self::routed`]'s way and says so. A mini support, a support placed in the cavity, and
+    /// any support before the surface is gridded, are not on the grid. `None` as
+    /// [`Self::routed`].
+    pub(super) fn placed(
+        &self,
+        workspace: &Workspace,
+        index: usize,
+        tip: [f64; 3],
+        normal: [f64; 3],
+    ) -> Option<Placed> {
+        let alone = |off_grid| {
+            self.routed(workspace, index, tip, normal)
+                .map(|routed| Placed {
+                    routed,
+                    junction: None,
+                    off_grid,
+                })
+        };
+        if self.mini || !self.shaft_grid || self.on_cavity {
+            return alone(false);
+        }
+        let (Some(surface), Some(shafts)) = (
+            self.current_route(workspace, index),
+            self.shaft_grid_of(workspace, index),
+        ) else {
+            return alone(false);
+        };
+        let parameters = self.next.parameters();
+        let columns = self.grid_columns(workspace, index, &shafts);
+        let mut join = |parent| self.junction(workspace, index, tip, normal, parent);
+        let on = route_on_grid(
+            surface,
+            &parameters,
+            (self.next.axis(), false),
+            workspace.supports(index),
+            (tip, normal),
+            &shafts,
+            &|k| columns.get(&k).copied(),
+            &mut join,
+        );
+        match on {
+            OnGrid::Column(routed, _) => Some(Placed {
+                routed: *routed,
+                junction: None,
+                off_grid: false,
+            }),
+            OnGrid::Branch { parent, junction } => Some(Placed {
+                routed: Routed {
+                    support: ManualSupport {
+                        id: 1,
+                        tip_mm: tip,
+                        tip_axis: self.branch_axis(),
+                        bends: Vec::new(),
+                        base: BaseSpec::Support {
+                            parent,
+                            z_mm: junction[2],
+                        },
+                        parameters: parameters.clone(),
+                        accept_collision: false,
+                        origin: karasu_core::supports::SupportOrigin::Placed,
+                        kind: karasu_core::supports::SupportKind::Standard,
+                    },
+                    anchors: vec![(
+                        tip,
+                        surface.normal_at(tip, normal, parameters.footprint_radius_mm()),
+                    )],
+                },
+                junction: Some(junction),
+                off_grid: false,
+            }),
+            OnGrid::Off => alone(true),
+        }
     }
 
     /// Model `index`'s surface for routes, when it was gridded for the model where it stands.

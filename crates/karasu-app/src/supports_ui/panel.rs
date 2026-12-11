@@ -25,6 +25,7 @@ use crate::{
 use eframe::egui;
 use karasu_core::supports::{
     AxisSpec, ContactShape, FindingKind, ManualSupport, Severity, SupportKind, SupportParameters,
+    SHAFT_PITCH_MM,
 };
 use std::ops::RangeInclusive;
 
@@ -55,6 +56,33 @@ fn millimetres(
 /// The smallest diameter a contact fitting the surface narrows to when it is switched on, in mm:
 /// the least contact the core recommends.
 pub(crate) const FIT_MIN_MM: f64 = 0.2;
+
+/// The shaft grid's pitch along the model's X and its Y (TD-172), each with a reset button to
+/// its `defaults` when given (none in Settings, where these are the defaults).
+pub(crate) fn pitch_fields(ui: &mut egui::Ui, pitch: &mut [f64; 2], defaults: Option<[f64; 2]>) {
+    for (k, label, hint) in [
+        (
+            0,
+            tr!("supports-shaft-pitch-x"),
+            tr!("supports-shaft-pitch-x-hint"),
+        ),
+        (
+            1,
+            tr!("supports-shaft-pitch-y"),
+            tr!("supports-shaft-pitch-y-hint"),
+        ),
+    ] {
+        let default = defaults.map(|d| length_default(d[k], 1, Unit::Millimetre));
+        default_row(ui, label, &mut pitch[k], default.as_ref(), |ui, value| {
+            ui.add(
+                UnitField::new(value, Unit::Millimetre)
+                    .range(SHAFT_PITCH_MM)
+                    .step(0.5),
+            )
+            .on_hover_text(hint)
+        });
+    }
+}
 
 /// Whether the contact fits the surface (TD-116; owner, 2026-11-02), and the smallest diameter
 /// it narrows to, at most `contact`: a switch, then the diameter while it is on. With `default`,
@@ -772,12 +800,31 @@ impl SupportsUi {
                         self.next.values.tip_towards_shaft = axis == AxisSpec::Straight;
                     }
                 }
+                if !self.mini {
+                    self.shaft_grid_fields(ui);
+                }
             });
         });
         self.selected_support(ui, workspace, index);
         if self.advanced {
             checks(ui, workspace, index);
         }
+    }
+
+    /// "Shafts on a grid" and its pitches (TD-172): the switch is kept with the settings, the
+    /// pitches are tool values, their defaults in Settings › Supports.
+    fn shaft_grid_fields(&mut self, ui: &mut egui::Ui) {
+        default_switch(
+            ui,
+            &mut self.shaft_grid,
+            (tr!("supports-shaft-grid"), tr!("supports-shaft-grid-hint")),
+            None,
+        );
+        let on = self.shaft_grid;
+        let defaults = self.tool_defaults.support_shaft_pitch_mm;
+        crate::widgets::depends(ui, on, |ui| {
+            pitch_fields(ui, &mut self.shaft_pitch_mm, Some(defaults));
+        });
     }
 
     /// The selected support of model `index`: its state and its values, which change it alone

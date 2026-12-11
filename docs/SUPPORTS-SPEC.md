@@ -254,6 +254,10 @@ the tip length.
     0.5°, so the ball at the shaft's bottom rests on the foot instead of hanging below it.
   - **Support:** `B` is the point at height `z` on the parent's path. The parent segment there
     must not be horizontal. The parent is built first.
+  - **On a shaft grid** (TD-172): a support placed on a model's grid is an ordinary support whose
+    knee stands above a node, with a `vertical` base, or a branch on the column of a node another
+    support holds. The grid is never stored in the document: it is the model's, worked out from
+    its placement when supports are placed.
 - **Mini support** (`kind: mini`). Let `r` be half the mini diameter, `p` the mini penetration
   and `c` the clearance.
   - **Ends:** the tip's ball, of radius `r`, centred at `T = P + a·(r − p)`, so it reaches depth

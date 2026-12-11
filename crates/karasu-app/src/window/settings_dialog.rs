@@ -1174,6 +1174,12 @@ fn supports(ui: &mut egui::Ui, window: &mut MainWindow) {
             contact,
             None,
         );
+        // The shaft grid's pitches new supports start from (TD-172).
+        crate::supports_ui::panel::pitch_fields(
+            ui,
+            &mut window.tool_defaults.support_shaft_pitch_mm,
+            None,
+        );
     });
     // What a raft turned on starts from; a model's raft keeps its own values.
     crate::widgets::group(ui, tr!("settings-new-raft"), |ui| {

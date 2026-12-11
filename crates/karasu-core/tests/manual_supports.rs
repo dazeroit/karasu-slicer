@@ -1173,6 +1173,117 @@ fn documents_built_in_code_are_checked_as_documents_read() {
 }
 
 #[test]
+fn a_shaft_grid_lists_its_nodes_nearest_first_turned_with_the_model() {
+    use karasu_core::supports::{ShaftGrid, ON_NODE_MM};
+    // TD-172: a node at (10, 20), rows along X, 3 mm along X and 4 mm along Y.
+    let grid = ShaftGrid::new([10.0, 20.0], [2.0, 0.0], [3.0, 4.0]).unwrap();
+    assert_eq!(grid.pitch_mm(), [3.0, 4.0]);
+    assert_eq!(grid.node([2, -1]), [16.0, 16.0]);
+    assert_eq!(grid.nearest([14.4, 18.1]), [1, 0]);
+    assert_eq!(grid.on_node([13.0, 20.0005]), Some([1, 0]));
+    assert_eq!(grid.on_node([13.0, 20.0 + 2.0 * ON_NODE_MM]), None);
+    // Nearest first; two nodes equally near, the lower index along Y first.
+    let near = grid.nodes_within([11.5, 20.0], 1.6);
+    assert_eq!(
+        near.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+        [[0, 0], [1, 0]]
+    );
+    let near = grid.nodes_within([10.0, 22.0], 2.5);
+    assert_eq!(
+        near.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+        [[0, 0], [0, 1]]
+    );
+    // Turned a quarter turn with its model: its X along the plate's Y.
+    let turned = ShaftGrid::new([10.0, 20.0], [0.0, 1.0], [3.0, 4.0]).unwrap();
+    let [x, y] = turned.node([1, 1]);
+    assert!(
+        (x - 6.0).abs() < 1e-12 && (y - 23.0).abs() < 1e-12,
+        "{x} {y}"
+    );
+    // An axis without a direction, or a pitch out of range: none.
+    assert!(ShaftGrid::new([0.0; 2], [0.0; 2], [3.0, 3.0]).is_none());
+    assert!(ShaftGrid::new([0.0; 2], [1.0, 0.0], [0.5, 3.0]).is_none());
+}
+
+#[test]
+fn a_support_stands_in_a_column_on_a_grid_node_when_it_reaches_it_clear() {
+    use karasu_core::supports::{
+        column_at, column_start, Route, RouteQuery, ShaftGrid, SurfaceGrid,
+    };
+    // TD-172. A slab's underside at Z 10 over an empty plate, a block from Z 0 to 6 under
+    // X 0 to 8.
+    let model = boxes(&[
+        ([0.0, 0.0, 10.0], [30.0, 20.0, 12.0], false),
+        ([0.0, 0.0, 0.0], [8.0, 20.0, 6.0], false),
+    ]);
+    let grid = SurfaceGrid::build(&model, &mut Cancellation::never()).unwrap();
+    let cone = TipCone {
+        from_mm: -0.2,
+        radii_mm: [0.2, 0.5],
+        length_mm: 2.5,
+        footprint_mm: 0.2,
+        margin_mm: 0.1,
+        allowance_mm: 0.2,
+        sides: 16,
+        ball_mm: None,
+    };
+    let query = |tip_mm: [f64; 3], keep_normal: bool| RouteQuery {
+        tip_mm,
+        normal: [0.0, 0.0, -1.0],
+        tip: cone,
+        radius_mm: 0.8,
+        floor_mm: 0.0,
+        foot_length_mm: 2.0,
+        foot_radius_mm: 0.2,
+        max_axis_deviation_deg: 60.0,
+        towards_shaft: false,
+        keep_normal,
+        contact_clearance_mm: None,
+    };
+    let shafts = ShaftGrid::new([0.0, 0.0], [1.0, 0.0], [3.0, 3.0]).unwrap();
+    // A tip right over a node: straight down.
+    let on = query([18.0, 9.0, 10.0], false);
+    assert_eq!(
+        column_at(&model, &grid, &on, [18.0, 9.0]),
+        Some(Route::Straight)
+    );
+    // Beside a node: the tip points at a knee above it, as high as 45° allows past the join.
+    let beside = query([19.0, 10.0, 10.0], false);
+    assert_eq!(column_start(&model, &grid, &beside), [19.0, 10.0]);
+    let Some(Route::Aside(knee)) = column_at(&model, &grid, &beside, [18.0, 9.0]) else {
+        panic!("no column");
+    };
+    assert_eq!([knee[0], knee[1]], [18.0, 9.0]);
+    assert!(knee[2] < 10.0 - 2.5 && knee[2] > 2.0, "{knee:?}");
+    // Kept along the normal (the planners): it bends at its join, 2.5 mm under the tip.
+    let kept = query([19.0, 10.0, 10.0], true);
+    assert_eq!(column_start(&model, &grid, &kept), [19.0, 10.0]);
+    let Some(Route::Bent(knee)) = column_at(&model, &grid, &kept, [18.0, 9.0]) else {
+        panic!("no bent column");
+    };
+    let aside = 2.0_f64.sqrt();
+    assert!(
+        (knee[2] - (7.5 - aside / 44.5_f64.to_radians().tan())).abs() < 1e-9,
+        "{knee:?}"
+    );
+    // A node over the block: its column goes through it.
+    let over = query([10.0, 9.0, 10.0], false);
+    assert_eq!(column_at(&model, &grid, &over, [6.0, 9.0]), None);
+    assert!(column_at(&model, &grid, &over, [9.0, 9.0]).is_some());
+    // A node farther than the slanted part reaches above the floor: none.
+    assert_eq!(column_at(&model, &grid, &beside, [27.0, 18.0]), None);
+    // The nodes in reach, nearest first, the first clear one taken.
+    let first = shafts
+        .nodes_within(column_start(&model, &grid, &over), 15.0)
+        .into_iter()
+        .find_map(|(k, node)| column_at(&model, &grid, &over, node).map(|r| (k, r)));
+    assert!(
+        matches!(first, Some(([3, 3], Route::Aside(_)))),
+        "{first:?}"
+    );
+}
+
+#[test]
 fn routes_go_straight_aside_or_onto_the_model_below() {
     use karasu_core::supports::{find_route, Route, RouteQuery, SurfaceGrid, TILT_STEP_DEG};
     // A slab from Z 10 to 12 over a block from Z 4 to 6 under its left part.

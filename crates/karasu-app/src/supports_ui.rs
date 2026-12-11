@@ -53,12 +53,14 @@ use karasu_project::{
 };
 pub mod braces;
 pub(crate) mod branches;
+mod grid_nodes;
 mod handles;
 pub(crate) mod height;
 mod list;
 pub(crate) mod merging;
 pub(crate) mod panel;
 pub(crate) mod route;
+use grid_nodes::Nodes;
 pub(crate) use karasu_project::support_plan::trees;
 
 use std::{
@@ -76,6 +78,8 @@ const SCENE_KEYS: u64 = 0x5355_5050_0000_0000; // "SUPP"
 const STAND_IN: u64 = 2;
 /// The viewport mesh key of the support a click would add.
 const PREVIEW_KEY: u64 = 0x5355_5050_4F52_5453; // "SUPPORTS"
+/// The viewport mesh key of the shaft grid's nodes shown while supports are placed on it.
+const NODES_KEY: u64 = 0x5348_4146_5447_5244; // "SHAFTGRD"
 /// Undo merge keys of edits to one support's values.
 const MERGE_KEYS: u64 = 0x5355_504D_0000_0000; // "SUPM"
 /// A surface whose outward normal rises above this (the cosine of its angle from straight down,
@@ -258,6 +262,16 @@ pub struct SupportsUi {
     /// New supports go straight down, not routed clear of the model: the panel's switch
     /// "Avoid the model" turned off (owner, 2026-10-29).
     pub straight_only: bool,
+    /// New supports' shafts stand on the model's shaft grid (TD-172): the panel's switch
+    /// "Shafts on a grid", kept with the settings.
+    pub shaft_grid: bool,
+    /// The shaft grid's pitch along the model's X and its Y, in mm: a tool value (TD-172).
+    pub shaft_pitch_mm: [f64; 2],
+    /// The shaft grid's nodes shown under the selected model while supports are placed on it,
+    /// and what they were made for.
+    nodes: Option<grid_nodes::Nodes>,
+    /// The nodes in the viewport, by what they were made for, so they are uploaded once.
+    uploaded_nodes: Option<grid_nodes::NodesKey>,
     /// New supports go inside the hollowed model's cavity, where the section shows it: their
     /// tips on its ceiling, their feet on its floor (the panel's Surface choice, TD-108).
     pub on_cavity: bool,
@@ -654,13 +668,14 @@ impl SupportsUi {
         if !same {
             self.stamp += 1;
             let stamp = self.stamp;
-            let Some(routed) = self.routed(workspace, selected, hit.point, hit.normal) else {
+            let Some(placed) = self.placed(workspace, selected, hit.point, hit.normal) else {
                 self.candidate = Some(Candidate::NoFoot);
                 self.preview = None;
                 return;
             };
-            self.preview =
-                preview(workspace, &hit, self.next, routed).map(|p| Preview { stamp, ..p });
+            let routed = self.on_trunk(workspace, selected, placed.routed, placed.junction, false);
+            self.preview = preview(workspace, &hit, self.next, routed, placed.junction)
+                .map(|p| Preview { stamp, ..p });
         }
     }
 
@@ -726,10 +741,18 @@ impl SupportsUi {
             .cloned()
             .unwrap_or_else(|| SupportDocument::new(Preset::Medium));
         // Routed clear of the model as the preview showed it, then in the model's frame.
-        let Some(routed) = self.routed(workspace, index, hit.point, hit.normal) else {
+        let Some(placed) = self.placed(workspace, index, hit.point, hit.normal) else {
             self.candidate = Some(Candidate::NoFoot);
             return None;
         };
+        // Off the shaft grid that is on: said, the support placed as it can be (TD-172).
+        if placed.off_grid {
+            self.outbox.push(Message::new(
+                crate::messages::Level::Info,
+                tr!("supports-grid-off"),
+            ));
+        }
+        let routed = self.on_trunk(workspace, index, placed.routed, placed.junction, true);
         let world = routed.support;
         document.supports.push(ManualSupport {
             id,
@@ -886,6 +909,7 @@ impl SupportsUi {
         selected: Option<usize>,
     ) -> bool {
         let routing = self.poll_route(workspace, preparation, selected);
+        self.poll_nodes(workspace, selected);
         let planning = self.poll_auto(workspace, preparation, selected);
         let pairing = self.poll_pair(workspace, preparation);
         let merging = self.poll_merging(workspace, preparation);
@@ -996,6 +1020,19 @@ impl SupportsUi {
             }
             self.uploaded_preview = at;
         }
+        let nodes = self.nodes.as_ref().map(|n| n.key);
+        if nodes != self.uploaded_nodes {
+            viewport.remove(NODES_KEY);
+            if let Some(Nodes {
+                mesh: Some(mesh),
+                origin,
+                ..
+            }) = &self.nodes
+            {
+                viewport.upload(&state.device, NODES_KEY, mesh, *origin);
+            }
+            self.uploaded_nodes = nodes;
+        }
         for (&index, built) in self.builds.iter_mut().filter(|(_, b)| !b.uploaded) {
             built.uploaded = true;
             viewport.remove(scene_key(index));
@@ -1011,6 +1048,22 @@ impl SupportsUi {
     /// or its tip alone where only tips show.
     fn preview_draws(&self, edits: bool, appearance: &Appearance) -> Vec<Draw> {
         let mut draws = Vec::new();
+        // The shaft grid's nodes, while supports are placed on it (TD-172).
+        if let Some(nodes) = self
+            .nodes
+            .as_ref()
+            .filter(|n| edits && n.mesh.is_some() && self.uploaded_nodes == Some(n.key))
+        {
+            draws.push(Draw {
+                cap: crate::viewport::Cap::Off,
+                ..support_draw(
+                    NODES_KEY,
+                    translation(nodes.origin),
+                    appearance.hole_valid.linear(),
+                    None,
+                )
+            });
+        }
         let previewing = (self.placing || self.drag.is_some()) && edits;
         if let Some(preview) = self.preview.as_ref().filter(|_| previewing) {
             let colour = if preview.error {
@@ -1344,8 +1397,9 @@ fn preview(
     hit: &SurfaceHit,
     next: NextSupport,
     routed: route::Routed,
+    junction: Option<[f64; 3]>,
 ) -> Option<Preview> {
-    let scene = alone(workspace, routed.support, &routed.anchors, None)?;
+    let scene = alone(workspace, routed.support, &routed.anchors, junction)?;
     Some(Preview::of(scene, hit.point, next))
 }
 
