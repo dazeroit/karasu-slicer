@@ -15,7 +15,7 @@ log = { version = "=0.4.34", default-features = false, features = ["std"] }
 # The project file's document (TD-130): the core's own JSON stack, already reviewed (TD-077,
 # TD-106) and in the tree; no new crate.
 serde = { version = "=1.0.228", features = ["derive"] }
-serde_json = { version = "=1.0.150", features = ["float_roundtrip"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 
 [lints]
 workspace = true

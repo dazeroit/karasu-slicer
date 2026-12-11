@@ -11,7 +11,7 @@ description = "Reusable domain and processing core for karasu-slicer"
 miniz_oxide = "=0.9.1"
 quick-xml = "=0.42.0"
 serde = { version = "=1.0.228", features = ["derive"] }
-serde_json = { version = "=1.0.150", features = ["float_roundtrip"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 
 [lints]
 workspace = true
