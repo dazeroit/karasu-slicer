@@ -705,6 +705,16 @@ The Supports step has its four tools: Supports, Islands, Braces and Raft (owner,
   shaft as far as the axis limit allows (TD-132); failing that, it goes
   straight down and its build shows the collision. The preview shows the route, and the click
   adds it so. Off, supports go straight down.
+- **Shafts on a grid** (TD-172; a switch under the next support's values, off by default, kept
+  with the settings; standard supports outside the cavity): with "Pitch along X" and "Pitch
+  along Y" (3 mm each by default, in Settings › Supports), a new support's shaft stands on the
+  nearest node of the model's grid that it reaches clear of the model, its tip leaning to a knee
+  above the node. On a node another support's column already holds, it joins that column as a
+  branch, no thicker than it. With no node in reach, it is placed as Avoid the model places it,
+  and a notification says it stands off the grid. A foot dragged on the plate snaps from node to
+  node. While placing, the nodes under the model show as small squares on the plate. The grid
+  lies under the centre of the model, its rows along the model's own X axis: it moves and turns
+  with the model.
 - **The list window** (owner, 2026-10-29: a model may have hundreds of supports): a tool window
   "Supports (n)" of the selected model's supports, opened and closed by the tool strip's List
   (L), open or closed as it was left (kept with the settings). All, only those With errors, or

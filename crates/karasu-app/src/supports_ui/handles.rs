@@ -21,8 +21,8 @@ use crate::{
 };
 use eframe::egui;
 use karasu_core::supports::{
-    AxisSpec, BaseSpec, ManualSupport, Preset, SupportDocument, SupportKind, SupportPart,
-    SupportScene,
+    AxisSpec, BaseSpec, ManualSupport, Preset, ShaftGrid, SupportDocument, SupportKind,
+    SupportPart, SupportScene,
 };
 use karasu_project::placement::plate_point;
 
@@ -401,7 +401,7 @@ fn drag_foot(
     ray: &Ray,
     section: Section,
     cavity: Option<SurfaceHit>,
-    knee_stays: bool,
+    (knee_stays, shafts): (bool, Option<ShaftGrid>),
 ) -> bool {
     if drag.support.kind == SupportKind::Mini {
         return drag_mini_foot(drag, workspace, ray, section, cavity);
@@ -454,9 +454,15 @@ fn drag_foot(
         // The knee stays above the foot's join.
         (hit.point, join + KNEE_ABOVE_FOOT_MM)
     } else {
-        let Some(at) = plate else {
+        let Some(mut at) = plate else {
             return false;
         };
+        // With the shaft grid on, a foot on the plate stands on the node nearest the pointer
+        // (TD-172).
+        if let Some(grid) = shafts {
+            let [x, y] = grid.node(grid.nearest([at[0], at[1]]));
+            at = [x, y, at[2]];
+        }
         let Some(xy) = plate_point(&to_world, [at[0], at[1]]) else {
             return false;
         };
@@ -1010,6 +1016,12 @@ impl SupportsUi {
         (section, held): (Section, TipAt),
         cavity: Option<SurfaceHit>,
     ) {
+        // A standard support's foot on the plate snaps to the shaft grid's nodes (TD-172).
+        let shafts = self
+            .drag
+            .as_ref()
+            .filter(|d| self.shaft_grid && d.support.kind == SupportKind::Standard)
+            .and_then(|d| self.shaft_grid_of(workspace, d.object));
         let Some(drag) = &mut self.drag else {
             return;
         };
@@ -1045,7 +1057,7 @@ impl SupportsUi {
             Grip::Foot => {
                 // A new support's shaft stands vertical under its knee.
                 let knee_stays = self.knee_stays && !drag.adding;
-                if !drag_foot(drag, workspace, ray, section, cavity, knee_stays) {
+                if !drag_foot(drag, workspace, ray, section, cavity, (knee_stays, shafts)) {
                     return;
                 }
             }

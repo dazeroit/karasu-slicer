@@ -8,13 +8,15 @@
 //! grid of its triangles, [`RouteSurface`]: built once per preparation and placement, then
 //! routes are found at once.
 use crate::pipeline::{placed_mesh, Preparation};
+use crate::placement::Affine;
 use karasu_core::{
     cancellation::Cancellation,
     geometry::ObjectTransform,
     mesh::TriangleMesh,
     supports::{
-        find_mini_foot, find_route, AxisSpec, BaseSpec, ManualSupport, MiniQuery, Route,
-        RouteQuery, SupportKind, SupportParameters, SurfaceGrid,
+        column_at, column_start, find_mini_foot, find_route, AxisSpec, BaseSpec, ManualSupport,
+        MiniQuery, Route, RouteQuery, ShaftGrid, SupportKind, SupportParameters, SurfaceGrid,
+        COLUMN_REACH_MM,
     },
 };
 use std::sync::Arc;
@@ -192,7 +194,33 @@ fn routed_with(
     tip: [f64; 3],
     normal: [f64; 3],
 ) -> (Routed, Route) {
-    let mut routed = Routed {
+    let (routed, query) = start(
+        surface,
+        parameters,
+        (axis, keep_normal),
+        document,
+        tip,
+        normal,
+    );
+    let (Some(mesh), Some(query)) = (surface.mesh(), query) else {
+        return (routed, Route::None);
+    };
+    let route = find_route(mesh, &surface.grid, &query);
+    (taking(routed, route, surface, parameters), route)
+}
+
+/// The support of `parameters` with its tip at `tip` (outward `normal`) on `surface`, straight
+/// down before it is routed, and the route's query: `None` without the surface's mesh. As
+/// [`routed_with`] takes them.
+fn start(
+    surface: &RouteSurface,
+    parameters: &SupportParameters,
+    (axis, keep_normal): (AxisSpec, bool),
+    document: Option<&karasu_core::supports::SupportDocument>,
+    tip: [f64; 3],
+    normal: [f64; 3],
+) -> (Routed, Option<RouteQuery>) {
+    let routed = Routed {
         support: ManualSupport {
             id: 1,
             tip_mm: tip,
@@ -209,9 +237,9 @@ fn routed_with(
             surface.normal_at(tip, normal, parameters.footprint_radius_mm()),
         )],
     };
-    let Some(mesh) = surface.mesh() else {
-        return (routed, Route::None);
-    };
+    if surface.mesh().is_none() {
+        return (routed, None);
+    }
     let query = RouteQuery {
         tip_mm: tip,
         normal,
@@ -232,7 +260,16 @@ fn routed_with(
         keep_normal,
         contact_clearance_mm: contact_clearance(document),
     };
-    let route = find_route(mesh, &surface.grid, &query);
+    (routed, Some(query))
+}
+
+/// `routed`, straight down from its tip, taking `route` (see [`find_route`]).
+fn taking(
+    mut routed: Routed,
+    route: Route,
+    surface: &RouteSurface,
+    parameters: &SupportParameters,
+) -> Routed {
     match route {
         Route::Straight | Route::Crowded | Route::None => {}
         Route::Tilted(axis) => routed.support.tip_axis = AxisSpec::Direction(axis),
@@ -258,7 +295,86 @@ fn routed_with(
                 .push((point_mm, surface.normal_at(point_mm, normal, radius)));
         }
     }
-    (routed, route)
+    routed
+}
+
+/// How a model's shafts stand on a grid it is given (TD-172): on the plate under `centre` (the
+/// centre of the model's bounding box, in its own frame) as `to_world` places it, its rows
+/// along the model's own X axis as placed, seen from above (its Y axis turned a quarter when X
+/// stands within about 6° of vertical), `pitch_mm` apart along its X and its Y. It moves, and
+/// turns about the vertical, with the model and the supports in its frame. `None` for a pitch
+/// out of [`karasu_core::supports::SHAFT_PITCH_MM`] or a placement without a direction.
+#[must_use]
+pub fn model_shaft_grid(
+    centre: [f64; 3],
+    to_world: &Affine,
+    pitch_mm: [f64; 2],
+) -> Option<ShaftGrid> {
+    let [ox, oy, _] = to_world.point(centre);
+    let x = to_world.vector([1.0, 0.0, 0.0]);
+    let length = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
+    let axis = if x[0].hypot(x[1]) >= 0.1 * length {
+        [x[0], x[1]]
+    } else {
+        // The model's X stands upright: its Y gives the rows, turned to play the X.
+        let y = to_world.vector([0.0, 1.0, 0.0]);
+        [y[1], -y[0]]
+    };
+    ShaftGrid::new([ox, oy], axis, pitch_mm)
+}
+
+/// What a support placed on a shaft grid becomes (TD-172).
+pub enum OnGrid {
+    /// A column of its own on a free node: the support routed there, and the way.
+    Column(Box<Routed>, Route),
+    /// It joins the column standing on the nearest node it reaches: that column's support, and
+    /// where on its shaft, in world mm.
+    Branch {
+        /// The support whose column it joins.
+        parent: u64,
+        /// The junction, in world mm.
+        junction: [f64; 3],
+    },
+    /// No node in reach: it takes the ways [`find_route`] gives, off the grid.
+    Off,
+}
+
+/// Where the support of `parameters` with its tip at `tip` (outward `normal`) on `surface`
+/// stands on `shafts` (TD-172): the nodes within reach of where its column starts looking
+/// ([`column_start`]), nearest first. At a node `columns` says a support's column already
+/// stands on, the support joins that column as a branch where `join` finds a junction on it
+/// (`None`: the next node is tried); at a free node, a column of its own where it reaches it
+/// clear of the model ([`column_at`]). The tip's axis and whether it is kept along the normal,
+/// and `document`, as for [`route_support`].
+#[must_use]
+#[allow(clippy::too_many_arguments)] // A placement's whole context.
+pub fn route_on_grid(
+    surface: &RouteSurface,
+    parameters: &SupportParameters,
+    tip_axis: (AxisSpec, bool),
+    document: Option<&karasu_core::supports::SupportDocument>,
+    (tip, normal): ([f64; 3], [f64; 3]),
+    shafts: &ShaftGrid,
+    columns: &dyn Fn([i64; 2]) -> Option<u64>,
+    join: &mut dyn FnMut(u64) -> Option<[f64; 3]>,
+) -> OnGrid {
+    let (routed, query) = start(surface, parameters, tip_axis, document, tip, normal);
+    let (Some(mesh), Some(query)) = (surface.mesh(), query) else {
+        return OnGrid::Off;
+    };
+    let from = column_start(mesh, &surface.grid, &query);
+    for (k, node) in shafts.nodes_within(from, COLUMN_REACH_MM) {
+        if let Some(parent) = columns(k) {
+            if let Some(junction) = join(parent) {
+                return OnGrid::Branch { parent, junction };
+            }
+            continue;
+        }
+        if let Some(route) = column_at(mesh, &surface.grid, &query, node) {
+            return OnGrid::Column(Box::new(taking(routed, route, surface, parameters)), route);
+        }
+    }
+    OnGrid::Off
 }
 
 /// The clearance a contact keeps from the walls beside it in `document` (TD-164): its clearance
@@ -386,5 +502,118 @@ mod tests {
         for own in [AxisSpec::Normal, AxisSpec::Straight] {
             assert_eq!(axis_to_model(own, &to_model), own);
         }
+    }
+
+    /// The surface for routes of a closed box from its lowest corner `min` to `max`.
+    fn slab(min: [f64; 3], max: [f64; 3]) -> RouteSurface {
+        let points = (0..8)
+            .map(|i| {
+                karasu_core::geometry::Point3::new(
+                    if i & 1 == 0 { min[0] } else { max[0] },
+                    if i & 2 == 0 { min[1] } else { max[1] },
+                    if i & 4 == 0 { min[2] } else { max[2] },
+                )
+            })
+            .collect();
+        let triangles = [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ]
+        .into_iter()
+        .flat_map(|q: [u32; 4]| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]])
+        .collect();
+        let mesh = TriangleMesh::try_new(points, triangles).unwrap();
+        let grid = SurfaceGrid::build(&mesh, &mut Cancellation::never()).unwrap();
+        RouteSurface::new(SurfaceMesh::Placed(mesh), grid)
+    }
+
+    #[test]
+    fn a_model_s_shaft_grid_follows_it_on_the_plate() {
+        // TD-172. Placed 5 mm along X: the grid's node under its centre, rows along X.
+        let moved = Affine {
+            linear: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            translation: [5.0, 0.0, 0.0],
+        };
+        let grid = model_shaft_grid([1.0, 2.0, 3.0], &moved, [3.0, 4.0]).unwrap();
+        assert_eq!(grid.node([0, 0]), [6.0, 2.0]);
+        assert_eq!(grid.node([1, 1]), [9.0, 6.0]);
+        // Turned a quarter about Z: its rows along the plate's Y, the node still under its
+        // centre.
+        let turned = Affine {
+            linear: [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            translation: [0.0; 3],
+        };
+        let grid = model_shaft_grid([1.0, 2.0, 3.0], &turned, [3.0, 4.0]).unwrap();
+        assert_eq!(grid.node([0, 0]), [-2.0, 1.0]);
+        assert_eq!(grid.node([1, 0]), [-2.0, 4.0]);
+        // Its X turned upright (a quarter about Y): its Y gives the rows.
+        let upright = Affine {
+            linear: [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]],
+            translation: [0.0; 3],
+        };
+        let grid = model_shaft_grid([0.0; 3], &upright, [3.0, 3.0]).unwrap();
+        assert_eq!(grid.node([1, 0]), [3.0, 0.0]);
+        // A pitch out of range: no grid.
+        assert!(model_shaft_grid([0.0; 3], &moved, [0.0, 3.0]).is_none());
+    }
+
+    #[test]
+    fn a_support_on_a_grid_takes_a_free_node_or_joins_the_column_on_a_taken_one() {
+        // TD-172. A slab's underside at Z 10 over an empty plate; nodes 3 mm apart from the
+        // origin.
+        let surface = slab([0.0, 0.0, 10.0], [30.0, 20.0, 12.0]);
+        let parameters = karasu_core::supports::Preset::Medium.parameters();
+        let shafts = ShaftGrid::new([0.0, 0.0], [1.0, 0.0], [3.0, 3.0]).unwrap();
+        let tip = ([19.0, 10.0, 10.0], [0.0, 0.0, -1.0]);
+        let place = |columns: &dyn Fn([i64; 2]) -> Option<u64>,
+                     join: &mut dyn FnMut(u64) -> Option<[f64; 3]>| {
+            route_on_grid(
+                &surface,
+                &parameters,
+                (AxisSpec::Straight, false),
+                None,
+                tip,
+                &shafts,
+                columns,
+                join,
+            )
+        };
+        // Free: a column of its own on the nearest node, (18, 9).
+        let OnGrid::Column(routed, Route::Aside(knee)) = place(&|_| None, &mut |_| None) else {
+            panic!("no column");
+        };
+        assert_eq!([knee[0], knee[1]], [18.0, 9.0]);
+        assert_eq!(routed.support.bends, vec![knee]);
+        assert_eq!(routed.support.base, BaseSpec::Vertical);
+        // That node taken by support 7: it joins that column.
+        let taken = |k: [i64; 2]| (k == [6, 3]).then_some(7);
+        let OnGrid::Branch { parent, junction } = place(&taken, &mut |parent| {
+            (parent == 7).then_some([18.0, 9.0, 6.0])
+        }) else {
+            panic!("no branch");
+        };
+        assert_eq!((parent, junction), (7, [18.0, 9.0, 6.0]));
+        // Joining it found no junction: the next node, free, takes a column.
+        let OnGrid::Column(_, Route::Aside(knee)) = place(&taken, &mut |_| None) else {
+            panic!("no column beside");
+        };
+        assert_ne!([knee[0], knee[1]], [18.0, 9.0]);
+        // A tip too low for any node's knee: off the grid.
+        let low = ([19.0, 10.0, 3.0], [0.0, 0.0, -1.0]);
+        let off = route_on_grid(
+            &surface,
+            &parameters,
+            (AxisSpec::Straight, false),
+            None,
+            low,
+            &shafts,
+            &|_| None,
+            &mut |_| None,
+        );
+        assert!(matches!(off, OnGrid::Off));
     }
 }

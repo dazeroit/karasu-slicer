@@ -34,6 +34,9 @@ use std::{
 
 /// The settings file's name in the preferences root.
 pub const FILE_NAME: &str = "settings.json";
+/// The shaft grid's pitch along the model's X and its Y by default, in mm (TD-172): measured on
+/// `HillGiant_32mm.stl`, 96 to 98 % of a plan's columns reach a node of it, most within 1.5 mm.
+pub const DEFAULT_SHAFT_PITCH_MM: [f64; 2] = [3.0, 3.0];
 /// The settings file's schema.
 pub const SCHEMA_VERSION: u32 = 4;
 /// The blockers' colours before schema 3.
@@ -387,6 +390,8 @@ pub struct ToolSettings {
     pub avoid_model: bool,
     /// Supports: a click places a new support's tip and a second its foot (TD-108).
     pub tip_then_foot: bool,
+    /// Supports: new supports' shafts stand on the model's shaft grid (TD-172).
+    pub shaft_grid: bool,
     /// Supports: how the Grid mode picks an underside (TD-138).
     pub grid_pick: crate::grid_ui::plan::PickMode,
     /// Supports: a click places a branch's tip and a second, on a shaft, the branch.
@@ -525,6 +530,9 @@ pub struct ToolSettings {
     /// Supports: new supports' contacts fit the surface down to this diameter (a default,
     /// TD-116); `None`, off.
     pub support_contact_fit_min_mm: Option<f64>,
+    /// Supports: the shaft grid's pitch along the model's X and its Y, in mm (a default,
+    /// TD-172).
+    pub support_shaft_pitch_mm: [f64; 2],
 }
 
 /// The values a tool's new operation starts from, set in the Settings dialog only (owner,
@@ -550,6 +558,8 @@ pub struct ToolDefaults {
     pub support_weight: crate::supports_ui::Weight,
     /// Supports: new supports' contacts fit the surface down to this diameter; `None`, off.
     pub support_contact_fit_min_mm: Option<f64>,
+    /// Supports: the shaft grid's pitch along the model's X and its Y, in mm (TD-172).
+    pub support_shaft_pitch_mm: [f64; 2],
     /// Raft: what a new raft is made with.
     pub raft: karasu_core::supports::RaftSpec,
     /// Braces: what new braces are made with.
@@ -601,6 +611,15 @@ impl ToolSettings {
             support_contact_fit_min_mm: self
                 .support_contact_fit_min_mm
                 .filter(|m| crate::islands_ui::plan::CONTACT_MIN_MM.contains(m)),
+            support_shaft_pitch_mm: if self
+                .support_shaft_pitch_mm
+                .iter()
+                .all(|p| karasu_core::supports::SHAFT_PITCH_MM.contains(p))
+            {
+                self.support_shaft_pitch_mm
+            } else {
+                DEFAULT_SHAFT_PITCH_MM
+            },
             raft: crate::raft_ui::valid_raft(karasu_core::supports::RaftSpec {
                 thickness_mm: self.raft_thickness_mm,
                 margin_mm: self.raft_margin_mm,
@@ -672,6 +691,7 @@ impl ToolSettings {
         self.new_blocker = defaults.blocker;
         self.support_weight = defaults.support_weight;
         self.support_contact_fit_min_mm = defaults.support_contact_fit_min_mm;
+        self.support_shaft_pitch_mm = defaults.support_shaft_pitch_mm;
         self.raft_thickness_mm = defaults.raft.thickness_mm;
         self.raft_margin_mm = defaults.raft.margin_mm;
         self.raft_slope_deg = defaults.raft.slope_deg;
@@ -746,6 +766,7 @@ impl Default for ToolSettings {
             knee_follows_foot: true,
             avoid_model: true,
             tip_then_foot: false,
+            shaft_grid: false,
             grid_pick: crate::grid_ui::plan::PickMode::Face,
             place_branch: false,
             place_mini: false,
@@ -813,6 +834,7 @@ impl Default for ToolSettings {
             support_preset: None,
             support_weight: crate::supports_ui::Weight::Medium,
             support_contact_fit_min_mm: None,
+            support_shaft_pitch_mm: DEFAULT_SHAFT_PITCH_MM,
         }
     }
 }

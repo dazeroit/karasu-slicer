@@ -8089,7 +8089,8 @@ or scaled (H15, S8, S9), the audit's later phases.
 
 **Status:** Proposed on 2026-12-11 at the owner's request (issue #70), with the owner's
 decisions of the same day below; the proposals that follow them were confirmed by the owner
-the same day. Not implemented: each phase waits for the owner's go.
+the same day. Phase 1 implemented the same day at the owner's go (see below); phase 2 waits
+for it.
 
 **Context:**
 - **What the owner asked** (2026-12-11): in the Automatic tool and when placing supports by hand,
@@ -8179,6 +8180,40 @@ rules allow:
 - **Phase 2, the Automatic tool and the command line:** the plan's columns on nodes, branches on
   taken ones, no merging, the count off the grid. About 500–800 lines.
 - Each phase is one pull request with native Windows validation, measured on HillGiant as above.
+
+**As implemented, phase 1** (2026-12-11, at the owner's go):
+- **Core** (`karasu_core::supports`, `route.rs`):
+  - `ShaftGrid`: its nodes, the node nearest a point, the node a point stands on within
+    `ON_NODE_MM` (1 µm), and the nodes within a reach, nearest first, ties by their index along
+    Y then X, so the order is the same on every platform;
+  - `column_at`: way 3 to one node's column, by the route search's own rules;
+  - `column_start`: where the column looks for nodes from, the tip, or its join along the normal
+    for a tip kept along the normal;
+  - pitches 1 to 20 mm (`SHAFT_PITCH_MM`).
+- **Planner** (`support_plan::route`):
+  - `model_shaft_grid`: the model's grid from the centre of its source bounding box and its
+    placement; the model's Y gives the rows when its X stands within about 6° of vertical;
+  - `route_on_grid`: the nearest node in reach; a taken one joined as a branch when a junction
+    is found, the next node otherwise; a free one taken when its column is clear; `OnGrid::Off`
+    with none.
+- **Placing by hand** (the Manual tool):
+  - "Shafts on a grid" with "Pitch along X" and "Pitch along Y" under the next support's values,
+    for standard supports outside the cavity; the switch kept with the settings, the pitches tool
+    values with their defaults in Settings › Supports (3 mm × 3 mm);
+  - a node is taken when a standard support standing on the plate has its shaft's foot there, as
+    built; a branch on it is thinned to its trunk, as any branch placed by hand;
+  - no node in reach: the support is placed by today's ways, and a notification says it stands
+    off the grid;
+  - a foot dragged on the plate snaps to the nearest node, its knee following as before;
+  - the nodes under the model's footprint and 3 mm beyond show as 0.4 mm squares on the plate
+    (or the raft's top) while placing: one mesh made for the model's placement and the pitch,
+    uploaded once, drawn on the GPU.
+- **Tests:** the grid's nodes and their order, turned with the model; a column on a free node,
+  bent for a tip kept along the normal, none over the block or out of reach; a free node taken,
+  a taken one joined, the next one when the join fails, none for a tip too low; the model's grid
+  moved, turned and with its X upright; placing on a lifted cube: a column on the node, a
+  second tip joining it as a branch, both built without an error, and the same place straight
+  down with the grid off; the nodes' marks.
 
 ## TD-098 — The application layout: menu bar, workflow bar, sidebar and fixed panels
 

@@ -239,6 +239,7 @@ impl MainWindow {
         self.supports.advanced = tools.supports_advanced;
         self.supports.knee_stays = !tools.knee_follows_foot;
         self.supports.straight_only = !tools.avoid_model;
+        self.supports.shaft_grid = tools.shaft_grid;
         self.supports.tip_then_foot = tools.tip_then_foot;
         self.grid.set_mode(tools.grid_pick);
         self.supports.branching = tools.place_branch && !tools.tip_then_foot;
@@ -321,6 +322,7 @@ impl MainWindow {
         tools.supports_advanced = self.supports.advanced;
         tools.knee_follows_foot = !self.supports.knee_stays;
         tools.avoid_model = !self.supports.straight_only;
+        tools.shaft_grid = self.supports.shaft_grid;
         tools.tip_then_foot = self.supports.tip_then_foot;
         tools.grid_pick = self.grid.mode;
         tools.place_branch = self.supports.branching;

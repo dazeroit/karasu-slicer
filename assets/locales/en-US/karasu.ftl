@@ -2182,6 +2182,13 @@ supports-join-refused = It cannot join that shaft: none within 45° below what h
 supports-join-refused-hint = Try a nearer support; a support cannot join itself or one standing on it
 supports-join-already = The selected support already stands on another
 supports-join-thinned = It was thicker than the shaft it joins: it is no thicker now
+supports-grid-off = No node of the shaft grid is in reach: the support stands off the grid
+supports-shaft-grid = Shafts on a grid
+supports-shaft-grid-hint = A new support's shaft stands on the nearest node of the model's grid that it reaches clear of the model; on a node another shaft already holds, it joins that shaft as a branch. The grid moves and turns with the model
+supports-shaft-pitch-x = Pitch along X
+supports-shaft-pitch-x-hint = How far apart the grid's nodes are along the model's own X axis
+supports-shaft-pitch-y = Pitch along Y
+supports-shaft-pitch-y-hint = How far apart the grid's nodes are along the model's own Y axis
 
 ## Suction cups in the Drain holes tool (M6.4j, TD-114)
 action-show-cups = Show the suction cups

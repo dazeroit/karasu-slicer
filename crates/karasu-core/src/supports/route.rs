@@ -554,6 +554,215 @@ pub fn find_route(mesh: &TriangleMesh, grid: &SurfaceGrid, query: &RouteQuery) -
     on_model(mesh, grid, query, join, tan_slant).unwrap_or(Route::None)
 }
 
+/// The pitches a [`ShaftGrid`] takes along its X and its Y, in mm.
+pub const SHAFT_PITCH_MM: std::ops::RangeInclusive<f64> = 1.0..=20.0;
+
+/// How far from a node a column's foot may stand and still be that node's, in mm: rounding
+/// through the model's frame and back, far below a print's resolution.
+pub const ON_NODE_MM: f64 = 1e-3;
+
+/// The nodes supports' columns stand on (TD-172): a grid on the plate, a node at its origin, its
+/// rows along its X axis, nodes its pitch apart along its X and along its Y (square to X, to the
+/// left of it seen from above). It is the model's: placed with the model, it moves and turns
+/// about the vertical with it and with the supports standing on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShaftGrid {
+    origin: [f64; 2],
+    x_axis: [f64; 2],
+    pitch: [f64; 2],
+}
+
+impl ShaftGrid {
+    /// The grid with a node at `origin_mm`, its rows along `x_axis` (its direction in the plate's
+    /// plane; any length), `pitch_mm` apart along its X and its Y; `None` for an axis without a
+    /// direction, a value that is not finite, or a pitch out of [`SHAFT_PITCH_MM`].
+    #[must_use]
+    pub fn new(origin_mm: [f64; 2], x_axis: [f64; 2], pitch_mm: [f64; 2]) -> Option<Self> {
+        let length = x_axis[0].hypot(x_axis[1]);
+        let valid = length.is_finite()
+            && length > 1e-12
+            && origin_mm.iter().all(|c| c.is_finite())
+            && pitch_mm.iter().all(|p| SHAFT_PITCH_MM.contains(p));
+        valid.then(|| Self {
+            origin: origin_mm,
+            x_axis: [x_axis[0] / length, x_axis[1] / length],
+            pitch: pitch_mm,
+        })
+    }
+
+    /// Its pitch along its X and its Y, in mm.
+    #[must_use]
+    pub const fn pitch_mm(&self) -> [f64; 2] {
+        self.pitch
+    }
+
+    /// Node `[i, j]`: `i` pitches along its X from the origin, `j` along its Y.
+    #[must_use]
+    pub fn node(&self, [i, j]: [i64; 2]) -> [f64; 2] {
+        let [ux, uy] = self.x_axis;
+        #[allow(clippy::cast_precision_loss)] // Node counts on a plate.
+        let (a, b) = (i as f64 * self.pitch[0], j as f64 * self.pitch[1]);
+        [
+            self.origin[0] + a * ux - b * uy,
+            self.origin[1] + a * uy + b * ux,
+        ]
+    }
+
+    /// Where `xy` lies on the grid, in pitches along its X and its Y from the origin.
+    fn cells(&self, xy: [f64; 2]) -> [f64; 2] {
+        let [ux, uy] = self.x_axis;
+        let [dx, dy] = [xy[0] - self.origin[0], xy[1] - self.origin[1]];
+        [
+            (dx * ux + dy * uy) / self.pitch[0],
+            (dy * ux - dx * uy) / self.pitch[1],
+        ]
+    }
+
+    /// The node nearest `xy`, by its index.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation)] // Rounded cells of a plate's size.
+    pub fn nearest(&self, xy: [f64; 2]) -> [i64; 2] {
+        self.cells(xy).map(|c| c.round() as i64)
+    }
+
+    /// The node `xy` stands on, within [`ON_NODE_MM`], by its index.
+    #[must_use]
+    pub fn on_node(&self, xy: [f64; 2]) -> Option<[i64; 2]> {
+        let k = self.nearest(xy);
+        let n = self.node(k);
+        (plan_length(n[0] - xy[0], n[1] - xy[1]) <= ON_NODE_MM).then_some(k)
+    }
+
+    /// The nodes within `reach` of `xy` in plan, nearest first, by their index with their
+    /// position; ties by their index along Y, then along X, so the order is the same on every
+    /// platform. At most the nodes a reach of [`COLUMN_REACH_MM`] holds.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation)] // Cells of a plate's size.
+    pub fn nodes_within(&self, xy: [f64; 2], reach: f64) -> Vec<([i64; 2], [f64; 2])> {
+        let reach = reach.clamp(0.0, COLUMN_REACH_MM);
+        let [ci, cj] = self.nearest(xy);
+        let [ni, nj] = [0, 1].map(|k| (reach / self.pitch[k]).ceil() as i64 + 1);
+        let mut found: Vec<(f64, [i64; 2], [f64; 2])> = Vec::new();
+        for j in cj - nj..=cj + nj {
+            for i in ci - ni..=ci + ni {
+                let n = self.node([i, j]);
+                let d = plan_length(n[0] - xy[0], n[1] - xy[1]);
+                if d <= reach {
+                    found.push((d, [i, j], n));
+                }
+            }
+        }
+        found.sort_by(|a, b| {
+            a.0.total_cmp(&b.0)
+                .then(a.1[1].cmp(&b.1[1]))
+                .then(a.1[0].cmp(&b.1[0]))
+        });
+        found.into_iter().map(|(_, k, n)| (k, n)).collect()
+    }
+}
+
+/// The farthest a column on a [`ShaftGrid`] node stands aside from where its slanted part starts,
+/// in plan, in mm: as far as way 3 looks.
+pub const COLUMN_REACH_MM: f64 = MAX_ASIDE_MM;
+
+/// Where the column of a support with `query`'s tip starts looking for a grid's nodes (TD-172):
+/// its tip's join along the normal for a tip kept along the normal, otherwise its tip, which
+/// points at the knee.
+#[must_use]
+pub fn column_start(mesh: &TriangleMesh, grid: &SurfaceGrid, query: &RouteQuery) -> [f64; 2] {
+    let tip = query.tip_mm;
+    if !query.keep_normal {
+        return [tip[0], tip[1]];
+    }
+    let n = unit(query.normal).map_or(query.normal, |a| {
+        grid.surface_normal(mesh, tip, a, query.tip.footprint_mm)
+    });
+    let join = add(tip, scale(n, query.tip.length_mm));
+    [join[0], join[1]]
+}
+
+/// The support with `query`'s tip standing in a column at `node` of a shaft grid (TD-172): way 1
+/// when the node is under the tip's join and the way down is clear ([`Route::Straight`]);
+/// otherwise way 3 to that column, by the same rules (see the module): the tip pointing at a
+/// knee above the node ([`Route::Aside`]), or, for a tip kept along the normal, bending at its
+/// join ([`Route::Bent`]), the slanted part at most 44.5° from vertical, the knee at least 2 mm
+/// above the floor, and the slanted part and the column clear of the model. `None` when the
+/// column is out of reach or not clear: a [`Route::Crowded`] tip has no column either.
+#[must_use]
+pub fn column_at(
+    mesh: &TriangleMesh,
+    grid: &SurfaceGrid,
+    query: &RouteQuery,
+    node: [f64; 2],
+) -> Option<Route> {
+    let anchor = unit(query.normal)?;
+    let tip = query.tip_mm;
+    let n = grid.surface_normal(mesh, tip, anchor, query.tip.footprint_mm);
+    let r = query.radius_mm;
+    let floor = query.floor_mm;
+    let knee_floor = floor + KNEE_FLOOR_MM;
+    let cos_limit = sin_cos_degrees(query.max_axis_deviation_deg).1;
+    let tan_slant = tan_degrees(MAX_SLANT_DEG);
+    let tip_clear = |axis: V| {
+        grid.reach_clear(mesh, &query.tip, tip, axis, n)
+            && query
+                .contact_clearance_mm
+                .is_none_or(|c| grid.contact_clear(mesh, &query.tip, tip, axis, n, c))
+    };
+    let column_clear = |knee: V| grid.clear(mesh, knee, [knee[0], knee[1], floor], r);
+    // Way 1, when the node is under the join of the tip as way 1 builds it.
+    let axis = if query.towards_shaft && !query.keep_normal {
+        [0.0, 0.0, -1.0]
+    } else {
+        n
+    };
+    let join = add(tip, scale(axis, query.tip.length_mm));
+    let under = plan_length(node[0] - join[0], node[1] - join[1]) <= ON_NODE_MM;
+    if under
+        && dot(axis, n) >= cos_limit
+        && tip_clear(axis)
+        && (join[2] <= floor || column_clear(join))
+    {
+        return Some(Route::Straight);
+    }
+    if query.keep_normal {
+        // From the join along the normal (TD-164), as way 3 bends there.
+        if !tip_clear(n) || !grid.clear(mesh, join, join, r) {
+            return None;
+        }
+        let d = plan_length(node[0] - join[0], node[1] - join[1]);
+        if d > COLUMN_REACH_MM {
+            return None;
+        }
+        let z = join[2] - d / tan_slant;
+        if z < knee_floor - ROUNDING_MM {
+            return None;
+        }
+        let knee = [node[0], node[1], z.max(knee_floor)];
+        return (grid.clear(mesh, join, knee, r) && column_clear(knee))
+            .then_some(Route::Bent(knee));
+    }
+    // The tip points at the knee, as way 3 goes aside: as high as 45° allows, past the join.
+    let d = plan_length(node[0] - tip[0], node[1] - tip[1]);
+    if d > COLUMN_REACH_MM {
+        return None;
+    }
+    let reach = query.tip.length_mm + PAST_JOIN_MM;
+    let drop = (d / tan_slant).max((reach * reach - d * d).max(0.0).sqrt());
+    let z = tip[2] - drop;
+    if z < knee_floor - ROUNDING_MM {
+        return None;
+    }
+    let knee = [node[0], node[1], z.max(knee_floor)];
+    let towards = unit(sub(knee, tip))?;
+    if dot(towards, n) < cos_limit {
+        return None;
+    }
+    let start = add(tip, scale(towards, query.tip.length_mm));
+    (grid.clear(mesh, start, knee, r) && column_clear(knee) && tip_clear(towards))
+        .then_some(Route::Aside(knee))
+}
+
 /// Way 4: the foot on the model where the shaft straight down from the tip's `join` first meets
 /// a surface facing up, the shaft from `join` to the foot's join clear and leaning no more than
 /// `tan_slant` (see the module).

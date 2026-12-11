@@ -40,8 +40,9 @@ pub use document::{
     SKATE_MIN_PLATE_RADIUS_MM, VERSION,
 };
 pub use route::{
-    find_mini_foot, find_route, foot_axis, MiniQuery, Route, RouteQuery, SurfaceGrid, HIT_PIECE_MM,
-    MINI_BALL_DEPTH_TOLERANCE_MM, MINI_BALL_MARGIN_MM, MINI_ROD_GAP_MM, TILT_DIRECTIONS,
+    column_at, column_start, find_mini_foot, find_route, foot_axis, MiniQuery, Route, RouteQuery,
+    ShaftGrid, SurfaceGrid, COLUMN_REACH_MM, HIT_PIECE_MM, MINI_BALL_DEPTH_TOLERANCE_MM,
+    MINI_BALL_MARGIN_MM, MINI_ROD_GAP_MM, ON_NODE_MM, SHAFT_PITCH_MM, TILT_DIRECTIONS,
     TILT_STEP_DEG,
 };
 pub use tip::TipCone;

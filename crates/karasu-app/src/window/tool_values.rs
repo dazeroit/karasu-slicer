@@ -24,6 +24,7 @@ pub(super) struct ToolValues {
     min_vent_mm2: f64,
     blocker: NewBlocker,
     next: NextSupport,
+    shaft_pitch_mm: [f64; 2],
     braces: NewBraces,
     islands_angle_deg: f64,
     islands: IslandSupports,
@@ -78,6 +79,7 @@ impl MainWindow {
                 None => NextSupport::of(defaults.support_weight),
             }
             .fitting(defaults.support_contact_fit_min_mm),
+            shaft_pitch_mm: defaults.support_shaft_pitch_mm,
             braces: defaults.braces,
             islands_angle_deg: self.overhangs.angle_deg,
             islands: IslandSupports {
@@ -112,6 +114,7 @@ impl MainWindow {
             min_vent_mm2: self.hollowing.cups.min_vent_mm2,
             blocker: self.hollowing.blockers.next,
             next: self.supports.next,
+            shaft_pitch_mm: self.supports.shaft_pitch_mm,
             braces: self.supports.bracing.new,
             islands_angle_deg: self.islands.angle_deg,
             islands: self.supports.islands,
@@ -134,6 +137,7 @@ impl MainWindow {
         self.hollowing.cups.min_vent_mm2 = values.min_vent_mm2;
         self.hollowing.blockers.next = values.blocker;
         self.supports.next = values.next;
+        self.supports.shaft_pitch_mm = values.shaft_pitch_mm;
         self.supports.bracing.new = values.braces;
         self.islands.angle_deg = values.islands_angle_deg;
         self.supports.islands = values.islands;
@@ -159,7 +163,7 @@ impl MainWindow {
         let new = self.default_tool_values();
         let mut current = self.tool_values();
         follow!(current, old, new; wall_mm, cell_mm, hole_mm, depth_mm, start, min_vent_mm2);
-        follow!(current, old, new; next, islands_angle_deg, auto_angle_deg);
+        follow!(current, old, new; next, shaft_pitch_mm, islands_angle_deg, auto_angle_deg);
         follow!(current.blocker, old.blocker, new.blocker;
             sphere, bottom_mm, top_mm, height_mm, diameter_mm, base_mm);
         follow!(current.braces, old.braces, new.braces;

@@ -139,9 +139,26 @@ impl SupportsUi {
         support
     }
 
+    /// `routed`, a support a click on model `index` adds: when it joins a trunk at `junction`
+    /// (a taken node of the shaft grid, TD-172), no thicker than that trunk where it joins it,
+    /// said in a notification when `tell`; otherwise as it is.
+    pub(super) fn on_trunk(
+        &mut self,
+        workspace: &Workspace,
+        index: usize,
+        mut routed: super::route::Routed,
+        junction: Option<[f64; 3]>,
+        tell: bool,
+    ) -> super::route::Routed {
+        if junction.is_some() {
+            routed.support = self.as_branch(workspace, index, routed.support, tell);
+        }
+        routed
+    }
+
     /// A new branch's tip axis: pointing at its junction; a mini support's ball sits along the
     /// surface's normal.
-    fn branch_axis(&self) -> AxisSpec {
+    pub(super) fn branch_axis(&self) -> AxisSpec {
         if self.mini {
             AxisSpec::Normal
         } else {
