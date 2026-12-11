@@ -5779,6 +5779,29 @@ findings, so `cargo audit` stays part of the review before every release.
 **Tests:** the complete checks on Linux and CI on Linux and Windows build and test the updated
 lock file.
 
+**Audit before 0.2.0-beta.5** (2026-12-11, RustSec database of that day): three advisories of
+2026-12-06 against `serde_json` 1.0.150, which every executable compiles in (project files,
+support documents, settings, the catalog):
+
+| Advisory | Crate | Shipped | Action |
+|---|---|---|---|
+| RUSTSEC-2026-0649, vulnerability (deserializing `RawValue` from a map skips validation) | `serde_json` 1.0.150 | Windows and Linux | 1.0.157 |
+| RUSTSEC-2026-0650, vulnerability (parsing a `Value` from untrusted input can overflow the stack) | `serde_json` 1.0.150 | Windows and Linux | 1.0.157 |
+| RUSTSEC-2026-0659, vulnerability (a `bool` map key can produce a non-UTF-8 error message) | `serde_json` 1.0.150 | Windows and Linux | 1.0.157 |
+| yanked | `pin-project-lite` 0.2.17 (`tracing`; the Linux accessibility stack) | Windows and Linux | 0.2.19 |
+
+- `serde_json` is pinned in `karasu-core`, `karasu-project` and `karasu-app`; the pin moves from
+  `=1.0.150` to `=1.0.157`, a patch release with the same dependencies and features
+  (`float_roundtrip` kept). `pin-project-lite` moves with `cargo update --precise`.
+- In the lock file only these two packages change. Cargo's own update would also have moved
+  `arboard`, `errno`, `rustix`, `tempfile` and `winapi-util` from `windows-sys` 0.52 to 0.61.2;
+  that was not needed and was left out, and `cargo metadata --locked` accepts the lock file.
+- After the update `cargo audit` reports no vulnerability, only the three unmaintained warnings
+  above.
+- The complete checks on Linux, CI on Linux and Windows, and the complete native Windows
+  validation of the release commit test the update. The support documents, project files and
+  print outputs that the tests compare byte for byte are unchanged.
+
 ## TD-153 — Panel orientation verified against the manufacturers' slicers
 
 **Status:** Implemented on 2026-11-14 at the owner's request, after ELEGOO SatelLite showed
