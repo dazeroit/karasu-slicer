@@ -4311,6 +4311,55 @@ fn islands_the_counts_leave_out_are_said_and_the_join_distance_is_retired() {
 }
 
 #[test]
+fn automatic_supports_stand_on_the_shaft_grid_asked_for() {
+    // TD-172: --auto-grid sets the shaft grid's pitch along the model's X and its Y.
+    let setup = Setup::new();
+    let model = two_islands(&setup);
+    let report = success(&setup.slice(
+        &model,
+        "goo-v3",
+        &setup.temp.path("grid.goo"),
+        &[
+            "--center",
+            "--drop",
+            "--auto-supports",
+            "--auto-grid",
+            "3",
+            "4",
+        ],
+    ));
+    assert!(
+        field(&report, "Automatic supports values").ends_with(", shafts on a 3 x 4 mm grid"),
+        "{report}"
+    );
+    assert!(
+        field(&report, "Automatic supports held").starts_with("islands 2 of 2"),
+        "{report}"
+    );
+    // Out of range: a usage error, before any work.
+    let error = failure(
+        &setup.slice(
+            &model,
+            "goo-v3",
+            &setup.temp.path("fine.goo"),
+            &[
+                "--center",
+                "--drop",
+                "--auto-supports",
+                "--auto-grid",
+                "0.5",
+                "3",
+            ],
+        ),
+        2,
+    );
+    assert!(
+        error.contains("--auto-grid takes a pitch from 1 to 20 mm"),
+        "{error}"
+    );
+}
+
+#[test]
 fn automatic_braces_join_the_given_supports() {
     let setup = Setup::new();
     let slab = setup

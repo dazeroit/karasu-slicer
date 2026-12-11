@@ -314,7 +314,15 @@ model import → optional topology gate → explicit placement → uniform layer
     may rise; a pair out of order is refused). A mini support stands only where its foot's ball
     rests on the model, never hanging off a steep surface (TD-169), and keeps off the model
     beside its contacts: its rod 0.05 mm from it, its balls no deeper than their penetration
-    (TD-170).
+    (TD-170). `--auto-grid <x> <y>` stands the plan's columns on the model's shaft grid
+    (TD-172): nodes `x` mm apart along the model's own X axis and `y` mm along its Y (1 to 20
+    each), under the centre of its bounding box. A tip whose nearest node another column holds
+    joins that column as a branch, and trunks do not merge. The values line then ends with
+    `, shafts on a 3 x 3 mm grid`, and `Automatic supports off the grid: N (no node of their
+    own in reach)` counts, when there are any, the columns left without a node of their own: no
+    free node in reach was clear and no column near enough to join, some of them standing on a
+    node another column holds. In an `--auto-settings`
+    object the same is `"shaft_grid": true` with `"shaft_pitch_mm": [3, 3]`.
     `--overhang-angle <deg>` is the critical angle, as for `--unsupported`.
   - **What the summary says** (TD-171): `Automatic supports held: islands N of M` counts the
     islands the plan covers. Those it leaves out are said on a line of their own, only when

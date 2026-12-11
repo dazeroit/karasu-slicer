@@ -386,6 +386,13 @@ fn out_of_range(values: &AutoSupports) -> Option<String> {
             values.mini_min_height_mm, values.mini_max_length_mm
         ));
     }
+    let pitch = karasu_core::supports::SHAFT_PITCH_MM;
+    if let Some(bad) = values.shaft_pitch_mm.iter().find(|p| !pitch.contains(p)) {
+        return Some(format!(
+            "shaft_pitch_mm must be {} along X and along Y, not {bad}",
+            range(&pitch)
+        ));
+    }
     if values.steep_spacing_mm < values.spacing_mm {
         return Some(format!(
             "steep_spacing_mm ({}) must be at least spacing_mm ({})",
@@ -519,6 +526,10 @@ mod tests {
             (br#"{"weight": "feather"}"#, "invalid value"),
             (br#"{"brace_pattern": "horizontal"}"#, "no longer offered"),
             (br#"{"join_mm": 1}"#, "join_mm is no longer offered"),
+            (
+                br#"{"shaft_grid": true, "shaft_pitch_mm": [3, 30]}"#,
+                "shaft_pitch_mm must be from 1 to 20",
+            ),
             (br#"{"join_mm": "none"}"#, "join_mm is no longer offered"),
             (br"[1]", "expected a JSON object"),
         ] {

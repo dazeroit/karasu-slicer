@@ -494,6 +494,8 @@ impl GridUi {
             },
             to_model,
             model: check::model_input(workspace, preparation, supports, index),
+            // The Grid mode lays its own tips (TD-138): not on the shaft grid.
+            shafts: None,
         };
         // A clicked face's point where the model now stands.
         let at = match &key.pick.at {

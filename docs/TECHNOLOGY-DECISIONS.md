@@ -8089,8 +8089,7 @@ or scaled (H15, S8, S9), the audit's later phases.
 
 **Status:** Proposed on 2026-12-11 at the owner's request (issue #70), with the owner's
 decisions of the same day below; the proposals that follow them were confirmed by the owner
-the same day. Phase 1 implemented the same day at the owner's go (see below); phase 2 waits
-for it.
+the same day. Both phases implemented the same day at the owner's go (see below).
 
 **Context:**
 - **What the owner asked** (2026-12-11): in the Automatic tool and when placing supports by hand,
@@ -8214,6 +8213,50 @@ rules allow:
   moved, turned and with its X upright; placing on a lifted cube: a column on the node, a
   second tip joining it as a branch, both built without an error, and the same place straight
   down with the grid off; the nodes' marks.
+
+**As implemented, phase 2** (2026-12-11, at the owner's go):
+- **Values:** `AutoSupports::shaft_grid` and `shaft_pitch_mm` (3 mm × 3 mm), in the Automatic
+  panel's Trees group, in Settings › Supports and in the application's settings file; on the
+  command line `--auto-grid <x> <y>`, or `"shaft_grid"` and `"shaft_pitch_mm"` in an
+  `--auto-settings` object (a pitch out of 1 to 20 mm refused). With the grid on, trunks do not
+  merge and the panel hides the merging values.
+- **The plan** (`support_plan::auto`):
+  - `Input::shafts`, the model's grid under the centre of its source bounding box (the
+    application's own centre, so a plan and placing by hand share the grid);
+  - the trees grow as before, on every core, each trunk routed to the nearest node it reaches
+    clear of the model (`route_on_grid`, then `route_planned` with none);
+  - `grid::settle`, in the plan's order after the final check and after the mini pass, gives
+    each column a node of its own: a column on a node held, or on none, takes the nearest
+    node in reach as placing by hand does, joining the first held one's column as a branch
+    where a junction within 45° of vertical is found from the join the build makes, and
+    otherwise the nearest free node; the branches of a support it moved or made a branch join
+    its new path again, or stand on their own to be settled in turn; what moved is checked as
+    a slice builds it, and settled again, a few rounds at most;
+  - `AutoOutcome::off_grid` counts the columns left without a node of their own.
+- **Reports:** "Off the grid" in the plan's facts, and `Automatic supports off the grid: N
+  (no node of their own in reach)` on the command line, when there are any; the values line
+  ends with `, shafts on a 3 x 3 mm grid` with the grid on.
+- **Measured** on `HillGiant_32mm.stl` (Photon P1, the Automatic tool's defaults from the
+  command line, Linux release):
+
+  | Case | Supports (branches) | Islands held | Overhangs | Places left | Off the grid | Time |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Turned 80°, no grid | 338 (154) | 192 of 307 | 88.4 % | 173 | – | 8.0 s |
+  | Turned 80°, 3 × 3 mm | 338 (123) | 192 of 307 | 88.4 % | 173 | 10 | 9.3 s |
+  | Upright, no grid | 776 (382) | 443 of 612 | 97.4 % | 208 | – | 8.4 s |
+  | Upright, 3 × 3 mm | 777 (362) | 443 of 612 | 97.4 % | 208 | 46 | 11.3 s |
+
+  - Every column with a knee stands on the 3 mm lattice but one in each case (143 and 304).
+  - Of the columns off the grid, 3 and 37 stand on a node another column holds: no free node in
+    reach was clear and no column within 45° to join. Two columns on one node print as one.
+  - Without the grid, the files are byte-identical to `main`.
+  - The build warns of a slanted part past 45° on 1 and 5 supports (none and 1 without the
+    grid): branches the trees grew, where the junction is looked for from a tip's join measured
+    a little differently than the build measures it, as without the grid.
+- **Tests:** a plan on the grid stands each column on a node of its own, with branches, and none
+  off the grid; without the grid its columns stand off the nodes; the command line's values
+  line with `--auto-grid`, and a pitch out of range refused as a usage error; the settings'
+  pitch range.
 
 ## TD-098 — The application layout: menu bar, workflow bar, sidebar and fixed panels
 

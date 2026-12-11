@@ -332,6 +332,7 @@ fn a_local_model_s_base_is_gridded() {
         },
         to_model,
         model: check::model_input(&workspace, &preparation, &supports, 0),
+        shafts: None,
     };
     let started = std::time::Instant::now();
     let outcome = plan_tips(

@@ -115,7 +115,8 @@ pub(super) fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Pro
             | "--auto-mini-density"
             | "--auto-mini-branches"
             | "--auto-mini-max-length"
-            | "--auto-mini-min-height" => {
+            | "--auto-mini-min-height"
+            | "--auto-grid" => {
                 return Err(format!(
                     "{name} works on one model (--model): a project's plate holds its objects' \
                      supports, which the application plans"

@@ -447,7 +447,27 @@ pub fn trees_fields(
     advanced: bool,
     defaults: Option<&AutoSupports>,
 ) -> bool {
+    // The columns on the model's shaft grid, with its pitches (TD-172): trunks then do not
+    // merge, so the merging values hide.
     let mut edited = default_switch(
+        ui,
+        &mut values.shaft_grid,
+        (tr!("supports-shaft-grid"), tr!("auto-shaft-grid-hint")),
+        defaults.map(|d| switch_default(d.shaft_grid)).as_ref(),
+    );
+    let grid = values.shaft_grid;
+    crate::widgets::depends(ui, grid, |ui| {
+        let before = values.shaft_pitch_mm;
+        crate::supports_ui::panel::pitch_fields(
+            ui,
+            &mut values.shaft_pitch_mm,
+            defaults.map(|d| d.shaft_pitch_mm),
+        );
+        #[allow(clippy::float_cmp)] // A value typed or reset, exactly.
+        let changed = values.shaft_pitch_mm != before;
+        edited |= changed;
+    });
+    edited |= default_switch(
         ui,
         &mut values.branches,
         (tr!("auto-branches"), tr!("auto-branches-hint")),
@@ -472,7 +492,7 @@ pub fn trees_fields(
             (PER_TRUNK, true),
             defaults.map(|d| d.per_trunk),
         );
-        if advanced {
+        if advanced && !grid {
             edited |= length_row(
                 ui,
                 (tr!("islands-merge"), tr!("islands-merge-hint")),
@@ -565,6 +585,10 @@ fn told_rows(ui: &mut egui::Ui, told: &Told) {
     if counted.kept > 0 {
         fact_row(ui, &tr!("auto-islands-kept"), &counted.kept.to_string())
             .on_hover_text(tr!("auto-islands-kept-hint"));
+    }
+    if told.off_grid > 0 {
+        fact_row(ui, &tr!("auto-off-grid"), &told.off_grid.to_string())
+            .on_hover_text(tr!("auto-off-grid-hint"));
     }
     if let Some(reason) = &told.unchecked {
         let row = fact_row(

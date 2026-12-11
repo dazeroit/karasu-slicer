@@ -73,7 +73,7 @@ use karasu_core::{
     analysis::unsupported::RegionKind,
     geometry::acos_degrees,
     mesh::TriangleMesh,
-    supports::{Brace, BuildVolume, DrainCylinder, SupportDocument, SupportOrigin},
+    supports::{Brace, BuildVolume, DrainCylinder, ShaftGrid, SupportDocument, SupportOrigin},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -209,6 +209,10 @@ pub struct AutoSupports {
     /// The least height a mini support may rise, between its balls' centres, in mm (TD-167,
     /// owner 2026-11-20); zero, no minimum.
     pub mini_min_height_mm: f64,
+    /// The supports' columns stand on the model's shaft grid (TD-172): trunks then do not merge.
+    pub shaft_grid: bool,
+    /// The shaft grid's pitch along the model's X and its Y, in mm (TD-172).
+    pub shaft_pitch_mm: [f64; 2],
     /// Tips close together share trunks, and trunks merge.
     pub branches: bool,
     /// Tips closer than this in plan share a trunk, in mm.
@@ -267,6 +271,8 @@ pub const DEFAULT_AUTO_SUPPORTS: AutoSupports = AutoSupports {
     mini_branches: 2,
     mini_max_length_mm: 10.0,
     mini_min_height_mm: 0.5,
+    shaft_grid: false,
+    shaft_pitch_mm: [3.0, 3.0],
     branches: true,
     branch_mm: 5.0,
     per_trunk: 4,
@@ -307,6 +313,10 @@ impl AutoSupports {
             && WIDE_CLOSEST_PCT.contains(&self.wide_closest_pct)
             && PASSES.contains(&f64::from(self.passes))
             && CLEARANCE_MM.contains(&self.clearance_mm)
+            && self
+                .shaft_pitch_mm
+                .iter()
+                .all(|p| karasu_core::supports::SHAFT_PITCH_MM.contains(p))
         {
             self
         } else {
@@ -385,7 +395,12 @@ impl AutoSupports {
             mini_min_height_mm: self.mini_min_height_mm,
             branch_mm: if self.branches { self.branch_mm } else { 0.0 },
             per_trunk: self.per_trunk,
-            merge_mm: if self.branches { self.merge_mm } else { 0.0 },
+            // On the shaft grid the grid gives the columns: trunks do not merge (TD-172).
+            merge_mm: if self.branches && !self.shaft_grid {
+                self.merge_mm
+            } else {
+                0.0
+            },
             per_group: self.per_group,
             levels: self.levels,
             contact_fit_min_mm: self.contact_fit_min_mm,
@@ -428,6 +443,10 @@ pub struct AutoOutcome {
     pub islands: [usize; 2],
     /// The islands found that `islands` leaves out, and why (TD-171): the reports name them.
     pub not_counted: NotCounted,
+    /// The standard supports standing on the plate without a node of their own on the shaft
+    /// grid that is on (TD-172): no free node in reach was clear for their column, and no
+    /// column near enough to join; some stand on a node another column holds.
+    pub off_grid: usize,
     /// Overhang points covered, and every overhang point: their share approximates the
     /// overhangs' area covered.
     pub overhangs: [usize; 2],
@@ -466,6 +485,17 @@ impl NotCounted {
     }
 }
 
+/// The shaft grid a plan with `values` stands its columns on (TD-172): the model's, under
+/// `centre` (the centre of its bounding box, in its own frame) as `to_world` places it, at the
+/// values' pitch; `None` with the grid off.
+#[must_use]
+pub fn shaft_grid(values: &AutoSupports, centre: [f64; 3], to_world: &Affine) -> Option<ShaftGrid> {
+    values
+        .shaft_grid
+        .then(|| super::route::model_shaft_grid(centre, to_world, values.shaft_pitch_mm))
+        .flatten()
+}
+
 /// Everything a plan is made from.
 pub struct Input {
     /// The regions found, in world millimetres, for their overhangs.
@@ -493,6 +523,8 @@ pub struct Input {
     pub to_model: Affine,
     /// For the final check and the braces; without it, neither is made.
     pub model: Option<check::ModelInput>,
+    /// The model's shaft grid, when the values ask for one (TD-172): see [`shaft_grid`].
+    pub shafts: Option<ShaftGrid>,
 }
 
 /// A region's underside as the plan probes it: the first surface above within its heights.
@@ -776,6 +808,7 @@ impl AutoOutcome {
             kept: self.not_counted.kept + other.not_counted.kept,
         };
         self.plan.unchecked = self.plan.unchecked.take().or(other.plan.unchecked);
+        self.off_grid += other.off_grid;
         self.overhangs = [0, 1].map(|k| self.overhangs[k] + other.overhangs[k]);
         self.left.extend(other.left);
         self.left.sort_by(|a, b| a.point[2].total_cmp(&b.point[2]));
@@ -817,6 +850,8 @@ pub fn plan_tips(
         volume: input.volume,
         origin,
         nudge: None,
+        // The Grid mode's tips stand as it lays them (TD-138): not on the shaft grid.
+        shafts: None,
     };
     let tasks: Vec<(usize, Tip)> = tips.iter().copied().enumerate().collect();
     let mut why_at: Vec<([f64; 3], Skip)> = Vec::new();
@@ -912,6 +947,7 @@ fn plan_with(
         volume: input.volume,
         origin: SupportOrigin::Automatic,
         nudge: None,
+        shafts: input.shafts,
     };
     // Where drain holes cut the surface away: no tip there (TD-131).
     let cuts = input
@@ -1105,6 +1141,10 @@ fn plan_with(
         };
         check_built(&kept, model, &mut out.plan, &overhangs, &mut why_at, stop);
     }
+    // On the shaft grid, one column a node (TD-172).
+    let mut off_before = BTreeSet::new();
+    let settling = (&overhangs, &mut off_before);
+    out.off_grid = settled_on_grid(input, &mut out.plan, settling, &mut why_at, stop);
     // The mini pass (TD-167): mini supports at the islands and candidates the standard supports
     // left, the candidates as far apart as the mini density asks; then they stand on one
     // another, and are checked.
@@ -1154,6 +1194,9 @@ fn plan_with(
             };
             check_built(&kept, model, &mut out.plan, &with_minis, &mut why_at, stop);
         }
+        // What the check grew again stands on the grid too.
+        let settling = (&overhangs, &mut off_before);
+        out.off_grid = settled_on_grid(input, &mut out.plan, settling, &mut why_at, stop);
     }
     // What is left: islands no tip holds, and uncovered candidates joined into places, each
     // with why the failed tip nearest it found no support.
@@ -1239,6 +1282,38 @@ fn plan_with(
     out
 }
 
+/// `plan`'s columns settled on the shaft grid of `input`, when it has one (TD-172; see
+/// [`grid::settle`]), and what moved checked as a slice builds it, settled again for what the
+/// check grew again, twice at most. Returns how many standard supports standing on the plate
+/// stand off the grid.
+fn settled_on_grid(
+    input: &Input,
+    plan: &mut Outcome,
+    (growing, off_before): (&Growing<'_>, &mut BTreeSet<[u64; 3]>),
+    why_at: &mut Vec<([f64; 3], Skip)>,
+    stop: &AtomicBool,
+) -> usize {
+    let Some(shafts) = &input.shafts else {
+        return 0;
+    };
+    let mut settled = grid::settle(plan, growing, shafts, off_before, stop);
+    for round in 0..3 {
+        let Some(model) = input.model.as_ref().filter(|_| settled.changed) else {
+            break;
+        };
+        let kept = Kept {
+            document: input.document.as_ref(),
+            to_model: &input.to_model,
+        };
+        check_built(&kept, model, plan, growing, why_at, stop);
+        // The last round only checks what the one before moved.
+        if round < 2 {
+            settled = grid::settle(plan, growing, shafts, off_before, stop);
+        }
+    }
+    settled.off
+}
+
 /// The braces over the kept supports and `planned` together, numbered as [`add_planned`] will
 /// number them; none when they cannot be planned.
 fn plan_braces(
@@ -1317,6 +1392,12 @@ pub fn input_for(
             .map(|s| to_world.point(s.tip_mm))
             .collect()
     });
+    // The model's shaft grid, under the centre of its own bounding box (TD-172), as the
+    // application places supports by hand on it.
+    let shafts = model
+        .as_ref()
+        .and_then(|m| bounds_centre(&m.mesh))
+        .and_then(|centre| shaft_grid(&values, centre, to_world));
     let input = Input {
         regions: Vec::new(),
         islands: Vec::new(),
@@ -1333,8 +1414,22 @@ pub fn input_for(
         volume,
         to_model,
         model,
+        shafts,
     };
     Some((input, replaced))
+}
+
+/// The centre of `mesh`'s bounding box, in its own frame; `None` without a vertex.
+fn bounds_centre(mesh: &TriangleMesh) -> Option<[f64; 3]> {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in mesh.vertices() {
+        for (k, c) in [p.x, p.y, p.z].into_iter().enumerate() {
+            lo[k] = lo[k].min(c);
+            hi[k] = hi[k].max(c);
+        }
+    }
+    (lo[0] <= hi[0]).then(|| std::array::from_fn(|k| f64::midpoint(lo[k], hi[k])))
 }
 
 /// The automatic supports of `document` that a plan covering `place` replaces: every one, or
@@ -1397,6 +1492,7 @@ pub fn with_planned(
 }
 
 pub mod edges;
+mod grid;
 
 #[cfg(test)]
 mod tests {
@@ -1407,6 +1503,94 @@ mod tests {
         geometry::Point3,
         supports::{SupportKind, SurfaceGrid},
     };
+
+    /// A 20 × 20 mm slab whose underside is at Z 12, over an empty plate: its overhang as the
+    /// analysis reports it, and the plan's input with `values`.
+    fn over_the_plate(values: AutoSupports) -> Input {
+        let (min, max) = ([0.0, 0.0, 12.0], [20.0, 20.0, 14.0]);
+        let points: Vec<Point3> = (0..8)
+            .map(|i| {
+                Point3::new(
+                    if i & 1 == 0 { min[0] } else { max[0] },
+                    if i & 2 == 0 { min[1] } else { max[1] },
+                    if i & 4 == 0 { min[2] } else { max[2] },
+                )
+            })
+            .collect();
+        let triangles: Vec<[u32; 3]> = [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ]
+        .into_iter()
+        .flat_map(|q: [u32; 4]| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]])
+        .collect();
+        let mesh = TriangleMesh::try_new(points, triangles).unwrap();
+        let grid = SurfaceGrid::build(&mesh, &mut Cancellation::never()).unwrap();
+        let mut input = over_a_floor(values);
+        input.surface = Arc::new(RouteSurface::new(SurfaceMesh::Placed(mesh), grid));
+        input.regions = vec![(
+            RegionKind::Overhang,
+            Island {
+                point: [10.0, 10.0, 12.0],
+                layers: [240, 241],
+                heights: [11.95, 12.05],
+                area_mm2: 400.0,
+                footprint: [[0.0, 0.0], [20.0, 20.0]],
+                inside: false,
+            },
+        )];
+        input
+    }
+
+    #[test]
+    fn on_the_shaft_grid_every_column_stands_on_a_node_of_its_own() {
+        // TD-172: the slab's columns on a 3 × 3 mm grid, one a node; tips sharing a node's
+        // column join it as branches.
+        let values = AutoSupports {
+            shaft_grid: true,
+            minis: false,
+            ..DEFAULT_AUTO_SUPPORTS
+        };
+        let mut input = over_the_plate(values);
+        let shafts = ShaftGrid::new([10.0, 10.0], [1.0, 0.0], [3.0, 3.0]).unwrap();
+        input.shafts = Some(shafts);
+        let out = plan(&input, &|_| {}, &AtomicBool::new(false));
+        let mut nodes = Vec::new();
+        for p in out.plan.supports.iter().filter(|p| p.joins.is_none()) {
+            let scene = islands::alone(&[(&p.routed, None)], input.volume).unwrap();
+            let foot = *scene.shaft_path(1).unwrap().last().unwrap();
+            let node = shafts.on_node([foot[0], foot[1]]);
+            assert!(node.is_some(), "a column off the grid at {foot:?}");
+            nodes.push(node.unwrap());
+        }
+        assert!(nodes.len() > 4, "{nodes:?}");
+        let count = nodes.len();
+        nodes.sort_unstable();
+        nodes.dedup();
+        assert_eq!(nodes.len(), count, "two columns on one node");
+        assert_eq!(out.off_grid, 0);
+        assert!(out.plan.supports.len() > count, "no branch");
+        // The grid off: the same slab's supports go straight down, off its nodes.
+        let input = over_the_plate(DEFAULT_AUTO_SUPPORTS);
+        let out = plan(&input, &|_| {}, &AtomicBool::new(false));
+        assert_eq!(out.off_grid, 0);
+        let on = out
+            .plan
+            .supports
+            .iter()
+            .filter(|p| p.joins.is_none())
+            .filter_map(|p| islands::alone(&[(&p.routed, None)], input.volume))
+            .filter_map(|scene| {
+                let foot = *scene.shaft_path(1)?.last()?;
+                shafts.on_node([foot[0], foot[1]])
+            })
+            .count();
+        assert!(on < count, "{on}");
+    }
 
     /// A 20 × 20 mm slab whose underside is at Z 6, over a floor reaching Z 3.2 under all of it:
     /// no standard support fits under it, and a mini support's rod is 2.6 mm long. Its overhang
@@ -1468,6 +1652,7 @@ mod tests {
                 translation: [0.0; 3],
             },
             model: None,
+            shafts: None,
         }
     }
 
