@@ -163,6 +163,8 @@ struct Told {
     not_counted: plan::NotCounted,
     place: plan::Place,
     unchecked: Option<String>,
+    /// The supports standing on the plate off the shaft grid that is on (TD-172).
+    off_grid: usize,
 }
 
 impl Told {
@@ -172,6 +174,7 @@ impl Told {
             not_counted: outcome.not_counted,
             place,
             unchecked: outcome.plan.unchecked.clone(),
+            off_grid: outcome.off_grid,
         }
     }
 }

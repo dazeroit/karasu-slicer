@@ -107,6 +107,7 @@ fn input(
         },
         to_model: workspace.model_to_world(0).unwrap().inverse().unwrap(),
         model: None,
+        shafts: None,
     }
 }
 

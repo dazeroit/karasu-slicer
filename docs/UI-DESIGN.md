@@ -949,8 +949,12 @@ for now (owner, 2026-10-30).
     supports when there are any, and name the islands "Islands held" leaves out (TD-171): those
     in the cavity (or outside it) when the plan covers one place, those skipped as smaller, and
     those held by supports kept, each row only when there are any.
-  - **Trees and braces:** "Branches" (on), with the branch distance and branches per trunk, and
-    with Advanced the merging values; "Braces" (off, TD-136). The braces' values are the Braces tool's
+  - **Trees and braces:** "Shafts on a grid" (off, TD-172), with "Pitch along X" and "Pitch
+    along Y" (3 mm each by default): the plan's columns stand on the nodes of the model's grid, a
+    tip whose nearest node another column holds joining that column as a branch; the merging
+    values then hide, as trunks do not merge, and the facts count the supports left "Off the
+    grid" when there are any. "Branches" (on), with the branch distance and branches per trunk,
+    and with Advanced the merging values; "Braces" (off, TD-136). The braces' values are the Braces tool's
     own, shared with it (owner, 2026-10-30): with Advanced, every one as the Braces tool and the
     settings show them (diameter, distance, lowest height, step, pattern); otherwise a line
     saying them.

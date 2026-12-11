@@ -4,7 +4,7 @@
 //! is `karasu_project::support_plan::generate`'s; this parses the options, reads the value set,
 //! runs it before the job's slice and says what it planned in the summary.
 use super::slice::{path_value, set, text_value, SliceFailure, INTERRUPTED};
-use karasu_core::supports::{SupportDocument, SupportKind};
+use karasu_core::supports::{SupportDocument, SupportKind, SHAFT_PITCH_MM};
 use karasu_project::{
     pipeline::{Observer, PipelineCache},
     request::SliceRequest,
@@ -78,6 +78,9 @@ pub(super) struct AutoArgs {
     pub(super) mini_max_length_mm: Option<f64>,
     /// `--auto-mini-min-height`, in mm (TD-167).
     pub(super) mini_min_height_mm: Option<f64>,
+    /// `--auto-grid <x> <y>`: the columns on the model's shaft grid at this pitch along its X
+    /// and its Y, in mm (TD-172).
+    pub(super) grid_mm: Option<[f64; 2]>,
     /// `--lift`: the model rests there instead of at the plan's lift.
     pub(super) lift_mm: Option<f64>,
     /// `--overhang-angle`: the critical angle, in degrees.
@@ -101,6 +104,7 @@ pub(super) struct SupportOptions {
     mini_branches: Option<u32>,
     mini_max_length_mm: Option<f64>,
     mini_min_height_mm: Option<f64>,
+    grid_mm: Option<[f64; 2]>,
     settings: Option<PathBuf>,
     braces: bool,
     write: Option<PathBuf>,
@@ -246,6 +250,12 @@ impl SupportOptions {
                 let lowest = ranged(name, arguments, MINI_MIN_HEIGHT_MM, ("a height", " mm"))?;
                 set(&mut self.mini_min_height_mm, name, lowest)?;
             }
+            "--auto-grid" => {
+                let pitch = ("a pitch", " mm");
+                let x = ranged(name, arguments, SHAFT_PITCH_MM, pitch)?;
+                let y = ranged(name, arguments, SHAFT_PITCH_MM, pitch)?;
+                set(&mut self.grid_mm, name, [x, y])?;
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -265,6 +275,7 @@ impl SupportOptions {
             ("--auto-mini-branches", self.mini_branches.is_some()),
             ("--auto-mini-max-length", self.mini_max_length_mm.is_some()),
             ("--auto-mini-min-height", self.mini_min_height_mm.is_some()),
+            ("--auto-grid", self.grid_mm.is_some()),
         ];
         if !self.automatic {
             if let Some((name, _)) = values.iter().find(|(_, given)| *given) {
@@ -326,6 +337,7 @@ impl SupportOptions {
                 mini_branches: self.mini_branches,
                 mini_max_length_mm: self.mini_max_length_mm,
                 mini_min_height_mm: self.mini_min_height_mm,
+                grid_mm: self.grid_mm,
                 ..AutoArgs::default()
             }),
             braces: self.braces,
@@ -442,6 +454,10 @@ fn given_values(
     if let Some(lowest) = auto.mini_min_height_mm {
         values.mini_min_height_mm = lowest;
     }
+    if let Some(pitch) = auto.grid_mm {
+        values.shaft_grid = true;
+        values.shaft_pitch_mm = pitch;
+    }
     // The values given must agree with each other and with the set's, as the panel keeps
     // them.
     if values.mini_min_height_mm > values.mini_max_length_mm {
@@ -522,10 +538,11 @@ fn automatic_lines(generated: &Generated, settings: &AutoSettings) -> String {
             || weight_name(values.weight).to_owned(),
             |p| format!("{:?}", p.name),
         );
+    let grid = grid_said(values);
     let _ = writeln!(
         text,
         "Automatic supports values: {preset}, density {}%, {}, {}, minis {}, branches {}, \
-         clearance {} mm, lift {} mm, critical angle {} degrees",
+         clearance {} mm, lift {} mm, critical angle {} degrees{grid}",
         values.density_pct,
         match values.cover {
             Cover::All => "islands and overhangs",
@@ -622,7 +639,27 @@ fn checked_lines(outcome: &AutoOutcome, values: &AutoSupports) -> String {
     if let Some(reason) = &outcome.plan.unchecked {
         let _ = writeln!(text, "Automatic supports final check: not run: {reason}");
     }
+    if outcome.off_grid > 0 {
+        let _ = writeln!(
+            text,
+            "Automatic supports off the grid: {} (no node of their own in reach)",
+            outcome.off_grid
+        );
+    }
     text
+}
+
+/// The shaft grid at the end of the values line, said only when it is on (TD-172), so the line
+/// stays as it was without it.
+fn grid_said(values: &AutoSupports) -> String {
+    if values.shaft_grid {
+        format!(
+            ", shafts on a {} x {} mm grid",
+            values.shaft_pitch_mm[0], values.shaft_pitch_mm[1]
+        )
+    } else {
+        String::new()
+    }
 }
 
 /// A weight's name, as the options take it.

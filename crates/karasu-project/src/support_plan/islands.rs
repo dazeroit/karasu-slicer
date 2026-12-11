@@ -44,7 +44,10 @@
 //! entering a drain hole stays, only warned about (TD-131): a hole often makes the island.
 use super::{
     branches::{junction_on, Junction},
-    route::{axis_to_model, mini_routed, route_planned, widest, MiniLimits, RouteSurface, Routed},
+    route::{
+        axis_to_model, mini_routed, route_on_grid, route_planned, widest, MiniLimits, OnGrid,
+        RouteSurface, Routed,
+    },
     tangent_triangle,
     trees::{self, MergeValues, Room, Stem},
     values::{NextSupport, SupportPreset, SupportValues, Weight},
@@ -56,8 +59,8 @@ use karasu_core::{
     mesh::TriangleMesh,
     supports::{
         build_supports, AxisSpec, BaseSpec, BuildVolume, ContactShape, DrainCylinder,
-        ManualSupport, Preset, Route, SupportDocument, SupportKind, SupportOptions, SupportOrigin,
-        SupportParameters, SupportScene, SupportSurface,
+        ManualSupport, Preset, Route, ShaftGrid, SupportDocument, SupportKind, SupportOptions,
+        SupportOrigin, SupportParameters, SupportScene, SupportSurface,
     },
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -447,6 +450,7 @@ struct Tree<'a> {
     volume: BuildVolume,
     origin: SupportOrigin,
     nudge: Option<Nudge<'a>>,
+    shafts: Option<ShaftGrid>,
 }
 
 /// How far a tip crowded by the model beside it may move along the surface (TD-164). The
@@ -521,7 +525,7 @@ pub(crate) fn mini_built(
 /// the surface to the nearest place with room, when the plan allows ([`Nudge`]).
 fn standard_alone(t: &Tree<'_>, task: usize) -> Result<(Routed, SupportScene), Skip> {
     let (tip, normal, cavity) = t.tasks[task].1;
-    let mut found = route_planned(t.surface, t.parameters, t.document, tip, normal);
+    let mut found = route_tip(t, tip, normal);
     if found.1 == Route::Crowded {
         if let Some(moved) = t
             .nudge
@@ -545,6 +549,29 @@ fn standard_alone(t: &Tree<'_>, task: usize) -> Result<(Routed, SupportScene), S
         _ if tip[2] - floor(t.document) < room_needed(t.parameters) => Err(Skip::TooLow),
         _ => Err(Skip::Unbuildable),
     }
+}
+
+/// The route of a planned support with its tip at `tip` (outward `normal`), its tip along the
+/// normal (TD-164): on the shaft grid when the plan has one (TD-172), its column on the nearest
+/// node it reaches clear of the model, whoever else stands there (the Automatic plan settles
+/// each node's column after); otherwise, or with no node in reach, [`route_planned`]'s way.
+fn route_tip(t: &Tree<'_>, tip: [f64; 3], normal: [f64; 3]) -> (Routed, Route) {
+    if let Some(shafts) = &t.shafts {
+        let on = route_on_grid(
+            t.surface,
+            t.parameters,
+            (AxisSpec::Normal, true),
+            t.document,
+            (tip, normal),
+            shafts,
+            &|_| None,
+            &mut |_| None,
+        );
+        if let OnGrid::Column(routed, route) = on {
+            return (*routed, route);
+        }
+    }
+    route_planned(t.surface, t.parameters, t.document, tip, normal)
 }
 
 /// The route from the nearest place to `tip` with room for a tip along the normal, ring by ring
@@ -585,7 +612,7 @@ fn nudged(t: &Tree<'_>, nudge: Nudge<'_>, (tip, normal, cavity): Tip) -> Option<
             {
                 continue;
             }
-            let found = route_planned(t.surface, t.parameters, t.document, point, facing);
+            let found = route_tip(t, point, facing);
             if found.1 != Route::Crowded {
                 return Some(found);
             }
@@ -729,6 +756,7 @@ pub fn plan(
         volume,
         origin: SupportOrigin::Islands,
         nudge: None,
+        shafts: None,
     };
     let kept = checked.map(|(model, to_model)| (check::Kept { document, to_model }, model));
     let checking = kept.as_ref().map(|(kept, model)| (kept, *model));
@@ -934,6 +962,8 @@ pub(crate) struct Growing<'a> {
     pub origin: SupportOrigin,
     /// How far a crowded tip may move along the surface; `None`, it stays (TD-164).
     pub nudge: Option<Nudge<'a>>,
+    /// The model's shaft grid the supports' columns stand on (TD-172); `None`, off the grid.
+    pub shafts: Option<ShaftGrid>,
 }
 
 /// Supports grown from tips: trunks before their branches, which name them by their place; and
@@ -970,6 +1000,7 @@ pub(crate) fn grow(
             volume: growing.volume,
             origin: growing.origin,
             nudge: growing.nudge,
+            shafts: growing.shafts,
         })
     };
     let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);

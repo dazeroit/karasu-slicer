@@ -194,7 +194,7 @@ fn help_text() -> String {
          [--auto-supports [--support-weight light|medium|heavy] [--auto-density <pct>]\n         \
          \x20 [--auto-cover all|islands] [--auto-place everywhere|outside|cavity] [--auto-minis on|off]\n         \
          \x20 [--auto-clearance <mm>] [--auto-mini-density <pct>] [--auto-mini-branches <n>]\n         \
-         \x20 [--auto-mini-max-length <mm>] [--auto-mini-min-height <mm>]]\n         \
+         \x20 [--auto-mini-max-length <mm>] [--auto-mini-min-height <mm>] [--auto-grid <x> <y>]]\n         \
          [--auto-settings <file.json>] [--auto-braces] [--write-supports <file.json>]\n         \
          [--layer-plan <file.json>] [--copies <n>] [--arrange] [--spacing <mm>]\n         \
          [--arrange-turn] [--arrange-footprint box|outline]\n         \
@@ -330,7 +330,9 @@ fn help_text() -> String {
          \x20   --auto-mini-density (25 to 100 percent, 100 by default), --auto-mini-branches (0\n\
          \x20   to 4 mini supports on one, 2 by default), --auto-mini-max-length (1 to 50 mm, 10\n\
          \x20   by default), --auto-mini-min-height (0 to 10 mm, 0.5 by default, at most the\n\
-         \x20   maximum length) and --overhang-angle (45 degrees by default) change them.\n\
+         \x20   maximum length), --auto-grid <x> <y> (the columns on the model's shaft grid,\n\
+         \x20   1 to 20 mm apart along its X and its Y; off by default) and --overhang-angle (45\n\
+         \x20   degrees by default) change them.\n\
          \x20   --auto-settings reads the whole set from a JSON file: the\n\
          \x20   application's settings.json, read as the application reads it, or an object of the\n\
          \x20   Automatic tool's values (unknown keys and values out of range refused); options\n\
